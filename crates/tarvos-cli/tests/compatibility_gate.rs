@@ -33,6 +33,10 @@ fn run_tarvos(project: &Path, args: &[&str]) -> std::process::Output {
     let binary = env!("CARGO_BIN_EXE_tarvos");
     Command::new(binary)
         .current_dir(project)
+        // Keep native compilation cache writes inside the temporary project.
+        // Besides making the test hermetic, this guarantees parallel gates do
+        // not share emitter or cache state.
+        .env("TARVOS_CACHE_DIR", project.join(".tarvos-test-cache"))
         .args(args)
         .output()
         .expect("run Tarvos CLI")
@@ -92,6 +96,49 @@ fn assert_native_output(project: &Path, source: &str, expected: &[&str]) {
             "expected output line {line:?} was missing:\n{stdout}"
         );
     }
+}
+
+fn assert_native_matches_python(project: &Path, source: &str) {
+    let input = write_program(project, source);
+    let reference = Command::new("python")
+        .arg(&input)
+        .current_dir(project)
+        .output()
+        .expect("run Python reference program");
+    let build = build_tarvos(project, &["build", "main.py", "--strict-native"]);
+    let build_stdout = String::from_utf8_lossy(&build.stdout);
+    let build_stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        build.status.success(),
+        "native build failed:\nstdout:\n{build_stdout}\nstderr:\n{build_stderr}"
+    );
+    let artifact = project.join(format!("main{}", artifact_suffix()));
+    let native = Command::new(&artifact)
+        .current_dir(project)
+        .output()
+        .expect("run generated native executable");
+    let native_stdout = String::from_utf8_lossy(&native.stdout);
+    let native_stderr = String::from_utf8_lossy(&native.stderr);
+    let reference_stdout = String::from_utf8_lossy(&reference.stdout);
+    let reference_stderr = String::from_utf8_lossy(&reference.stderr);
+
+    assert_eq!(
+        reference.status.code(),
+        native.status.code(),
+        "native and Python exit behavior differs:\n\
+         Python stderr:\n{reference_stderr}\nTarvos stderr:\n{native_stderr}"
+    );
+    assert_eq!(
+        native_stdout.replace("\r\n", "\n"),
+        reference_stdout.replace("\r\n", "\n"),
+        "native stdout differs from Python:\nPython stderr:\n{reference_stderr}\n\
+         Tarvos stderr:\n{native_stderr}"
+    );
+    assert_eq!(
+        native_stderr.replace("\r\n", "\n"),
+        reference_stderr.replace("\r\n", "\n"),
+        "native stderr differs from Python"
+    );
 }
 
 /// Whether a run fell back instead of compiling natively.
@@ -253,21 +300,412 @@ fn string_methods_run_natively() {
 }
 
 #[test]
-fn unsupported_scope_mutation_and_print_keywords_are_rejected() {
+fn global_nonlocal_and_del_support_native_scope_updates() {
+    let project = temporary_project("native-scope-support");
+    let source = "x = 10\n\
+         def update():\n\
+         \x20   global x\n\
+         \x20   x = 20\n\
+         \x20\n\
+         update()\n\
+         print(x)\n\
+         \n\
+         def outer():\n\
+         \x20   x = 10\n\
+         \x20   def inner():\n\
+         \x20       nonlocal x\n\
+         \x20       x = 30\n\
+         \x20   inner()\n\
+         \x20   print(x)\n\
+         \n\
+         outer()\n\
+         y = 1\n\
+         del y\n\
+         print('deleted')\n";
+    assert_native_matches_python(&project, source);
+    cleanup(project);
+}
+
+#[test]
+fn global_assignment_and_local_shadowing_are_executable_and_isolated() {
+    let project = temporary_project("global-and-shadow");
+    assert_native_matches_python(
+        &project,
+        "x = 10\n\
+         def update():\n\
+         \x20   global x\n\
+         \x20   x = 20\n\
+         update()\n\
+         print(x)\n\
+         \n\
+         def shadow():\n\
+         \x20   x = 99\n\
+         \x20   print(x)\n\
+         shadow()\n\
+         print(x)\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn nested_function_calls_and_returned_closure_are_executable() {
+    let project = temporary_project("nested-calls-and-closure");
+    assert_native_matches_python(
+        &project,
+        "def outer():\n\
+         \x20   def inner():\n\
+         \x20       return 7\n\
+         \x20   return inner\n\
+         closure = outer()\n\
+         print(outer()())\n\
+         print(closure())\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn indexed_list_and_dictionary_deletion_runs_natively() {
+    let project = temporary_project("indexed-deletion");
+    assert_native_matches_python(
+        &project,
+        "items = [10, 20, 30]\n\
+         del items[1]\n\
+         print(items)\n\
+         data = {'a': 1, 'b': 2}\n\
+         del data['a']\n\
+         print(data)\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn caught_name_error_after_deleted_lookup_matches_python() {
+    let project = temporary_project("caught-name-error");
+    assert_native_matches_python(
+        &project,
+        "x = 10\n\
+         del x\n\
+         try:\n\
+         \x20   print(x)\n\
+         except NameError:\n\
+         \x20   print('caught')\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn name_lookup_after_global_or_local_del_reports_name_error() {
+    for (name, source, expected) in [
+        ("global", "x = 10\ndel x\nprint(x)\n", "NameError"),
+        (
+            "local",
+            "def f():\n\
+             \x20   x = 10\n\
+             \x20   del x\n\
+             \x20   print(x)\n\
+             f()\n",
+            "UnboundLocalError",
+        ),
+    ] {
+        let project = temporary_project(&format!("deleted-name-{name}"));
+        write_program(&project, source);
+        let output = run_tarvos(&project, &["run", "main.py"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "deleted-name lookup unexpectedly succeeded:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(expected),
+            "missing deleted name did not report {expected}:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        cleanup(project);
+    }
+}
+
+#[test]
+fn returned_counter_closure_runs_natively() {
+    let project = temporary_project("returned-counter-closure");
+    assert_native_matches_python(
+        &project,
+        "def make_counter():\n\
+         \x20   count = 0\n\
+         \x20   def increment():\n\
+         \x20       nonlocal count\n\
+         \x20       count += 1\n\
+         \x20       return count\n\
+         \x20   return increment\n\
+         \n\
+         counter = make_counter()\n\
+         print(counter())\n\
+         print(counter())\n\
+         print(counter())\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn nested_closure_across_multiple_enclosing_scopes_runs_natively() {
+    let project = temporary_project("nested-multi-level-closure");
+    assert_native_matches_python(
+         &project,
+         "def outer():\n\
+          \x20   x = 1\n\
+          \x20   def middle():\n\
+          \x20       def inner():\n\
+          \x20           nonlocal x\n\
+          \x20           x += 1\n\
+          \x20           return x\n\
+          \x20       return inner\n\
+          \x20   return middle()\n\
+          \n\
+          counter = outer()\n\
+          print(counter())\n\
+          print(counter())\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn multiple_closures_share_one_mutable_capture() {
+    let project = temporary_project("shared-mutable-capture");
+    assert_native_matches_python(
+        &project,
+        "def outer():\n\
+         \x20   values = [1]\n\
+         \x20   def first():\n\
+         \x20       values.append(2)\n\
+         \x20   def second():\n\
+         \x20       print(values)\n\
+         \x20   first()\n\
+         \x20   second()\n\
+         \n\
+         outer()\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn nested_function_and_dynamic_runtime_emit_one_tarvos_val_module() {
+    let project = temporary_project("single-runtime-emission");
+    let input = write_program(
+        &project,
+        "def make_counter():\n\
+         \x20   count = 0\n\
+         \x20   def increment():\n\
+         \x20       nonlocal count\n\
+         \x20       count += 1\n\
+         \x20       return count\n\
+         \x20   return increment\n\
+         \n\
+         counter = make_counter()\n\
+         print(counter())\n\
+         value = 10\n\
+         value = 'dynamic'\n\
+         print(value)\n",
+    );
+    let output = run_tarvos(
+        &project,
+        &[
+            "compile",
+            input.to_str().unwrap(),
+            "--format",
+            "rust",
+            "--source-only",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "source-only compilation failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rust = fs::read_to_string(project.join("output.rs"))
+        .or_else(|_| fs::read_to_string(project.join("main.rs")))
+        .unwrap_or_default();
+    assert_eq!(
+        rust.matches("mod tarvos_val").count(),
+        1,
+        "generated Rust emitted tarvos_val more than once:\n{rust}"
+    );
+    cleanup(project);
+}
+
+/// Runtime emission audit: no duplicate scope helper emission.
+#[test]
+fn no_duplicate_scope_helper_emission() {
+    let project = temporary_project("no-duplicate-scope-helpers");
+    let input = write_program(
+        &project,
+        "x = 1\ndel x\n",
+    );
+    let output = run_tarvos(
+        &project,
+        &[
+            "compile",
+            input.to_str().unwrap(),
+            "--format",
+            "rust",
+            "--source-only",
+            "-o",
+            "output.rs",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "source-only compilation failed:\\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rust = fs::read_to_string(project.join("output.rs")).unwrap_or_default();
+    for helper in [
+        "static __TARVOS_SCOPE:",
+        "fn __tarvos_scope_get(",
+        "fn __tarvos_scope_set",
+        "fn __tarvos_scope_delete_many",
+        "fn __tarvos_append_scope",
+    ] {
+        let count = rust.matches(helper).count();
+        assert!(
+            count <= 1,
+            "scope helper {helper:?} emitted {count} times (expected at most 1)"
+        );
+    }
+    cleanup(project);
+}
+
+/// Runtime emission audit: all required dynamic and scope runtime
+/// dependencies are present when scope or dynamic features are used.
+#[test]
+fn required_runtime_dependencies_emitted() {
+    let project = temporary_project("required-runtime-deps");
+    let input = write_program(
+        &project,
+        "x = 1\nprint(x)\n",
+    );
+    let output = run_tarvos(
+        &project,
+        &[
+            "compile",
+            input.to_str().unwrap(),
+            "--format",
+            "rust",
+            "--source-only",
+            "-o",
+            "output.rs",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "source-only compilation failed:\\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rust = fs::read_to_string(project.join("output.rs")).unwrap_or_default();
+    if !rust.contains("__tarvos_scope_get") && !rust.contains("__tarvos_scope_set") {
+        assert!(
+            !rust.contains("__TARVOS_SCOPE"),
+            "scope runtime emitted for a program with no scope usage"
+        );
+    }
+
+    let input2 = write_program(
+        &project,
+        "x = 1\ndel x\nprint(x)\n",
+    );
+    let output2 = run_tarvos(
+        &project,
+        &[
+            "compile",
+            input2.to_str().unwrap(),
+            "--format",
+            "rust",
+            "--source-only",
+            "-o",
+            "output2.rs",
+        ],
+    );
+    assert!(
+        output2.status.success(),
+        "source-only compilation failed:\\n{}",
+        String::from_utf8_lossy(&output2.stderr)
+    );
+    let rust2 = fs::read_to_string(project.join("output2.rs")).unwrap_or_default();
+    assert!(
+        rust2.contains("__TARVOS_SCOPE")
+            || rust2.contains("__tarvos_scope_get")
+            || rust2.contains("__tarvos_scope_set")
+            || rust2.contains("__tarvos_scope_delete_many"),
+        "scope runtime missing for a program using `del` and name lookup"
+    );
+    cleanup(project);
+}
+
+/// Runtime emission audit: repeated compilations do not leak emitter or
+/// cache state. Compiling the same source twice must produce identical output.
+#[test]
+fn repeated_compilation_no_emitter_state_leak() {
+    let project = temporary_project("repeat-compile-no-leak");
+    let input = write_program(
+        &project,
+        "x = 1\ny = 2\nprint(x + y)\n",
+    );
+    let run_compile = |suffix: &str| {
+        let output = run_tarvos(
+            &project,
+            &[
+                "compile",
+                input.to_str().unwrap(),
+                "--format",
+                "rust",
+                "--source-only",
+                "-o",
+                &format!("output{suffix}.rs"),
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "source-only compilation failed:\\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fs::read_to_string(project.join(format!("output{suffix}.rs"))).unwrap_or_default()
+    };
+    let first = run_compile("1");
+    let second = run_compile("2");
+    assert_eq!(
+        first, second,
+        "repeated compilation produced different output (emitter state leak)"
+    );
+    cleanup(project);
+}
+
+/// Runtime emission audit: generated Rust compiles and native executables
+/// run without CPython fallback.
+#[test]
+fn generated_rust_compiles_and_runs_natively() {
+    let project = temporary_project("generated-rust-compiles-runs");
+    write_program(&project, "print(42)\n");
+    let output = run_tarvos(&project, &["run", "main.py"]);
+    assert!(
+        output.status.success(),
+        "native run failed:\\nstdout:\\n{}\\nstderr:\\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("local Python runtime"),
+        "expected native execution but Tarvos fell back to CPython:\\n{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.lines().any(|line| line == "42"),
+        "expected output '42', got:\\n{stdout}"
+    );
+    cleanup(project);
+}
+
+#[test]
+fn unsupported_print_keywords_are_rejected() {
     let cases = [
-        (
-            "global value\n",
-            "`global` declarations are not supported natively",
-        ),
-        (
-            "def outer():\n\
-             \x20   value = 1\n\
-             \x20   def inner():\n\
-             \x20       nonlocal value\n\
-             \x20       value = 2\n",
-            "`nonlocal` declarations are not supported natively",
-        ),
-        ("value = 1\ndel value\n", "`del` statements are not supported natively"),
         (
             "print('a', 'b', sep='-')\n",
             "`print()` keyword arguments such as `sep` and `end` are not supported natively",
@@ -310,6 +748,64 @@ fn loop_bool_string_rebind_runs_natively() {
          \x20   value = 'Hello'\n\
          print(value)\n",
         &["Hello"],
+    );
+    cleanup(project);
+}
+
+#[test]
+fn dynamic_rebinding_across_int_string_and_list_matches_python() {
+    let project = temporary_project("dynamic-rebinding-types");
+    assert_native_matches_python(
+        &project,
+        "value = 10\n\
+         value = 'hello'\n\
+         value = [1, 2, 3]\n\
+         print(value)\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn dynamic_addition_matches_python() {
+    let project = temporary_project("dynamic-addition");
+    assert_native_matches_python(
+        &project,
+        "import time\n\
+         value = 10\n\
+         if time.perf_counter() >= 0:\n\
+         \x20   value = 'hello'\n\
+         print(value + ' world')\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn dynamic_value_display_matches_python() {
+    let project = temporary_project("dynamic-value-display");
+    assert_native_matches_python(
+        &project,
+        "value = 1\n\
+         if value == 1:\n\
+         \x20   value = 'dynamic'\n\
+         print(value)\n",
+    );
+    cleanup(project);
+}
+
+#[test]
+fn dynamic_dictionary_numeric_keys_match_python() {
+    let project = temporary_project("dynamic-dictionary-numeric-keys");
+    assert_native_matches_python(
+        &project,
+        "import time\n\
+         direct = {True: 'direct boolean key'}\n\
+         print(direct[1])\n\
+         direct[1] = 'replacement'\n\
+         print(direct[1.0])\n\
+         values = {True: 'boolean key'}\n\
+         if time.perf_counter() >= 0:\n\
+         \x20   values = {1.0: 'float replacement'}\n\
+         print(values[1])\n",
     );
     cleanup(project);
 }
@@ -1044,3 +1540,4 @@ fn the_default_output_name_is_derived_from_the_input() {
     );
     cleanup(project);
 }
+

@@ -176,7 +176,7 @@ impl DisplayNeeds {
     /// Emit only the impls a program can reach. Trait declarations come first so
     /// an impl never precedes the trait it implements, and the string escaper is
     /// emitted only when a `String` `Repr` is actually reachable.
-    fn render(&self) -> String {
+    fn render(&self, uses_dynamic_values: bool) -> String {
         let mut out = String::new();
         let repr_trait = self.repr_i64
             || self.repr_f64
@@ -185,7 +185,8 @@ impl DisplayNeeds {
             || self.repr_collection
             || self.repr_set
             || !self.repr_tuple_arities.is_empty()
-            || self.repr_range;
+            || self.repr_range
+            || uses_dynamic_values;
         if repr_trait {
             out.push_str("#[allow(dead_code)]\ntrait __TarvosRepr { fn __tarvos_repr(&self) -> String; }\n\n");
         }
@@ -399,6 +400,143 @@ fn tarvos_range(start: i64, stop: i64, step: i64) -> Vec<i64> {
         }
     }
     values
+}
+"##;
+
+const SCOPE_RUNTIME: &str = r##"
+trait __TarvosScopeValue {
+    fn __into_scope(self) -> tarvos_val::TarvosVal;
+}
+
+impl __TarvosScopeValue for tarvos_val::TarvosVal {
+    fn __into_scope(self) -> tarvos_val::TarvosVal { self }
+}
+
+impl __TarvosScopeValue for bool {
+    fn __into_scope(self) -> tarvos_val::TarvosVal { tarvos_val::TarvosVal::Bool(self) }
+}
+
+impl __TarvosScopeValue for i64 {
+    fn __into_scope(self) -> tarvos_val::TarvosVal { tarvos_val::TarvosVal::Int(self) }
+}
+
+impl __TarvosScopeValue for f64 {
+    fn __into_scope(self) -> tarvos_val::TarvosVal { tarvos_val::TarvosVal::Float(self) }
+}
+
+impl __TarvosScopeValue for String {
+    fn __into_scope(self) -> tarvos_val::TarvosVal { tarvos_val::TarvosVal::Str(self) }
+}
+
+impl<T: __TarvosScopeValue> __TarvosScopeValue for Vec<T> {
+    fn __into_scope(self) -> tarvos_val::TarvosVal {
+        let items = self.into_iter().map(__TarvosScopeValue::__into_scope).collect();
+        tarvos_val::TarvosVal::List(std::rc::Rc::new(std::cell::RefCell::new(items)))
+    }
+}
+
+fn __tarvos_scope_value<T: __TarvosScopeValue>(value: T) -> tarvos_val::TarvosVal {
+    value.__into_scope()
+}
+
+thread_local! {
+    static __TARVOS_SCOPE: std::cell::RefCell<std::collections::HashMap<String, tarvos_val::TarvosVal>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static __TARVOS_SCOPE_TOMB_STONES: std::cell::RefCell<std::collections::HashMap<String, &'static str>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_scope_get(name: String) -> tarvos_val::TarvosVal {
+    __TARVOS_SCOPE.with(|scope| {
+        match scope.borrow().get(&name).cloned() {
+            Some(value) => value,
+            None => __TARVOS_SCOPE_TOMB_STONES.with(|tombs| match tombs.borrow().get(&name).copied() {
+                Some("UnboundLocalError") => panic!("UnboundLocalError: cannot access local variable '{}' where it is not associated with a value", name),
+                _ => panic!("NameError: name '{}' is not defined", name),
+            }),
+        }
+    })
+}
+
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_scope_get_checked(name: String) -> __TarvosResult<tarvos_val::TarvosVal> {
+    __TARVOS_SCOPE.with(|scope| {
+        match scope.borrow().get(&name).cloned() {
+            Some(value) => Ok(value),
+            None => __TARVOS_SCOPE_TOMB_STONES.with(|tombs| match tombs.borrow().get(&name).copied() {
+                Some("UnboundLocalError") => Err(__TarvosError::new(
+                    "UnboundLocalError",
+                    &format!("cannot access local variable '{name}' where it is not associated with a value"),
+                )),
+                _ => Err(__TarvosError::new(
+                    "NameError",
+                    &format!("name '{name}' is not defined"),
+                )),
+            }),
+        }
+    })
+}
+
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_scope_set(name: String, value: tarvos_val::TarvosVal) {
+    __TARVOS_SCOPE_TOMB_STONES.with(|tombs| { tombs.borrow_mut().remove(&name); });
+    __TARVOS_SCOPE.with(|scope| {
+        scope.borrow_mut().insert(name, value);
+    });
+}
+
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_scope_delete_many(names: Vec<String>) {
+    __TARVOS_SCOPE.with(|scope| {
+        let mut scope = scope.borrow_mut();
+        for name in names {
+            scope.remove(&name);
+            __TARVOS_SCOPE_TOMB_STONES.with(|tombs| {
+                tombs.borrow_mut().insert(name, "NameError");
+            });
+        }
+    });
+}
+
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_scope_delete_local(names: Vec<String>) {
+    __TARVOS_SCOPE.with(|scope| {
+        let mut scope = scope.borrow_mut();
+        for name in names {
+            scope.remove(&name);
+            __TARVOS_SCOPE_TOMB_STONES.with(|tombs| {
+                tombs.borrow_mut().insert(name, "UnboundLocalError");
+            });
+        }
+    });
+}
+
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_append_scope(name: String, item: tarvos_val::TarvosVal) {
+    __TARVOS_SCOPE.with(|scope| {
+        let mut scope = scope.borrow_mut();
+        let mut value = scope
+            .get(&name)
+            .cloned()
+            .unwrap_or(tarvos_val::TarvosVal::List(std::rc::Rc::new(
+                std::cell::RefCell::new(Vec::new()),
+            )));
+        let _ = value.append(item);
+        scope.insert(name, value);
+    });
+}
+
+impl __TarvosDisplay for tarvos_val::TarvosVal {
+    fn __tarvos_display(&self) -> String {
+        self.to_string()
+    }
 }
 "##;
 
@@ -1480,7 +1618,7 @@ fn tarvos_dict_items<K: Clone, V: Clone>(map: &std::collections::HashMap<K, V>) 
 }
 #[allow(dead_code)]
 #[inline]
-fn tarvos_dict_get<K: Eq + std::hash::Hash, V>(map: &std::collections::HashMap<K, V>, key: &K, default: Option<V>) -> V {
+fn tarvos_dict_get<K: Eq + std::hash::Hash, V: Clone>(map: &std::collections::HashMap<K, V>, key: &K, default: Option<V>) -> V {
     match map.get(key) {
         Some(value) => value.clone(),
         None => default.unwrap_or_else(|| panic!("KeyError: key not found")),
@@ -1677,6 +1815,12 @@ thread_local! {
     static DYNAMIC_NAMES: std::cell::RefCell<HashSet<String>> =
         std::cell::RefCell::new(HashSet::new());
 
+    static SCOPE_NAMES: std::cell::RefCell<HashSet<String>> =
+        std::cell::RefCell::new(HashSet::new());
+
+    static NESTED_FUNCTION_NAMES: std::cell::RefCell<HashSet<String>> =
+        std::cell::RefCell::new(HashSet::new());
+
     /// Names that can use ordinary Rust shadowing because every write is in a
     /// straight-line module scope.
     static SHADOW_NAMES: std::cell::RefCell<HashSet<String>> =
@@ -1715,18 +1859,53 @@ impl RustCodegen {
         // emission (below) can check the display/repr flags before they are
         // consumed by the later render() call.
         let uses_dynamic_values = Self::module_uses_dynamic_values(module, &shadow_names);
+        let needs_dynamic_runtime = uses_dynamic_values
+            || runtime_calls.iter().any(|name| {
+                name == "__tarvos_scope_get"
+                    || name == "__tarvos_scope_set"
+                    || name == "__tarvos_scope_delete_many"
+                            || name == "__tarvos_scope_delete_local"
+                    || name == "__tarvos_delete_dynamic_index"
+                    || name == "__tarvos_dynamic_call"
+                    || name.starts_with("__tarvos_binop")
+                    || name.starts_with("__tarvos_compare")
+                    || name.starts_with("__tarvos_eq")
+                    || name.starts_with("__tarvos_and")
+                    || name.starts_with("__tarvos_or")
+                    || name.starts_with("__tarvos_truthy")
+                    || name.starts_with("__tarvos_display")
+                    || name.starts_with("__tarvos_identity")
+                    || name.starts_with("__tarvos_neg")
+                    || name.starts_with("__tarvos_index_value")
+                    || name.starts_with("__tarvos_slice_value")
+                    || name.starts_with("__tarvos_method_call")
+                    || name.starts_with("__tarvos_map_of")
+                    || name.starts_with("__tarvos_dict_set")
+            });
         let mut display_needs = Self::collect_display_needs(module);
-        if uses_dynamic_values {
+        let display_dynamic = uses_dynamic_values || needs_dynamic_runtime;
+        if display_dynamic {
             display_needs.str_repr = true;
         }
-        let display_src = display_needs.render();
+        let display_src = display_needs.render(display_dynamic);
         if !display_src.is_empty() {
             out.push_str(&display_src);
+        }
+        let mut runtime_module_emitted = false;
+        fn emit_tarvos_val_runtime(out: &mut String, emitted: &mut bool) {
+            if *emitted {
+                return;
+            }
+            out.push_str("mod tarvos_val {\n");
+            out.push_str(&tarvos_val::embedded_runtime_source());
+            out.push_str("\n}\n");
+            *emitted = true;
         }
         // The tagged-value runtime is large and only a name that genuinely
         // changes type needs it. Everything else keeps its native `i64`/`String`
         // representation and never sees this code emitted.
-        if uses_dynamic_values {
+        if needs_dynamic_runtime {
+            emit_tarvos_val_runtime(&mut out, &mut runtime_module_emitted);
             out.push_str(DYNAMIC_RUNTIME);
             // `__TarvosValue` parses text into numbers, so a dynamic program can
             // reach `__tarvos_parse_int` even without calling any conversion
@@ -1759,13 +1938,13 @@ impl RustCodegen {
         }
         if runtime_calls
             .iter()
-            .any(|name| name.starts_with("tarvos_list_"))
+            .any(|name| name.starts_with("tarvos_list_") || name == "__tarvos_delete_list_index")
         {
             out.push_str(LIST_RUNTIME);
         }
         if runtime_calls
             .iter()
-            .any(|name| name.starts_with("tarvos_dict_"))
+            .any(|name| name.starts_with("tarvos_dict_") || name == "__tarvos_delete_dict_entry")
         {
             out.push_str(DICT_RUNTIME);
         }
@@ -1797,12 +1976,17 @@ impl RustCodegen {
         // The statistics runtime reports failure through `Result`, so it needs
         // the error types even when the program has no `try` at all.
         if uses_statistics
+            || runtime_calls.contains("__tarvos_scope_get")
             || runtime_calls.iter().any(|name| {
                 name.starts_with("__tarvos_error_") || name.starts_with("__tarvos_result_")
             })
             || Self::module_uses_exceptions(module)
         {
-            out.push_str(ERROR_RUNTIME);
+            // Defer scope-only programs here when possible; the block below
+            // also handles them and will perform the same one-time guard.
+            if !out.contains("pub struct __TarvosError") {
+                out.push_str(ERROR_RUNTIME);
+            }
         }
         // The conversion and truthiness helpers live in one block; either a
         // parse or a truthiness test pulls in the whole runtime, and nothing
@@ -1816,6 +2000,21 @@ impl RustCodegen {
         if needs("tarvos_range") {
             out.push_str(RANGE_RUNTIME);
         }
+        if needs("__tarvos_scope_get")
+            || needs("__tarvos_scope_set")
+            || needs("__tarvos_scope_delete_many")
+            || needs("__tarvos_scope_delete_local")
+            || needs("__tarvos_append_scope")
+            || uses_dynamic_values
+        {
+            if !uses_dynamic_values && !runtime_module_emitted {
+                emit_tarvos_val_runtime(&mut out, &mut runtime_module_emitted);
+            }
+            if !out.contains("pub struct __TarvosError") {
+                out.push_str(ERROR_RUNTIME);
+            }
+            out.push_str(SCOPE_RUNTIME);
+        }
         if needs("tarvos_perf_counter") {
             out.push_str(PERF_COUNTER_RUNTIME);
         }
@@ -1827,7 +2026,15 @@ impl RustCodegen {
         // programs generated on the same thread cannot leak names into each
         // other.
         DYNAMIC_NAMES.with(|names| {
-            *names.borrow_mut() = RustCodegen::dynamic_names(module, &shadow_names);
+            let mut dynamic_names = RustCodegen::dynamic_names(module, &shadow_names);
+            dynamic_names.extend(RustCodegen::nested_function_names(module));
+            *names.borrow_mut() = dynamic_names;
+        });
+        SCOPE_NAMES.with(|names| {
+            *names.borrow_mut() = RustCodegen::scope_names(module);
+        });
+        NESTED_FUNCTION_NAMES.with(|names| {
+            *names.borrow_mut() = RustCodegen::nested_function_names(module);
         });
         SHADOW_NAMES.with(|names| {
             *names.borrow_mut() = shadow_names;
@@ -2537,8 +2744,128 @@ impl RustCodegen {
         DYNAMIC_NAMES.with(|names| names.borrow().contains(name))
     }
 
+    fn is_nested_function(name: &str) -> bool {
+        NESTED_FUNCTION_NAMES.with(|names| names.borrow().contains(name))
+    }
+
     fn is_shadowed(name: &str) -> bool {
         SHADOW_NAMES.with(|names| names.borrow().contains(name))
+    }
+
+    fn nested_capture_names(body: &[Stmt]) -> Vec<String> {
+        fn string_name(value: &Value) -> Option<String> {
+            match value {
+                Value::String(name) => Some(name.clone()),
+                _ => None,
+            }
+        }
+
+        fn scan_value(value: &Value, names: &mut HashSet<String>) {
+            match value {
+                Value::Call { function, args, .. } if function == "__tarvos_scope_set" => {
+                    if let Some(name) = args.first().and_then(string_name) {
+                        names.insert(name);
+                    }
+                }
+                Value::Call { args, .. } => {
+                    for arg in args {
+                        scan_value(arg, names);
+                    }
+                }
+                Value::Binary { left, right, .. } => {
+                    scan_value(left, names);
+                    scan_value(right, names);
+                }
+                Value::Unary { operand, .. } => scan_value(operand, names),
+                Value::Index {
+                    container, index, ..
+                } => {
+                    scan_value(container, names);
+                    scan_value(index, names);
+                }
+                Value::List { elements, .. } => {
+                    for element in elements {
+                        scan_value(element, names);
+                    }
+                }
+                Value::MethodCall { object, args, .. } => {
+                    scan_value(object, names);
+                    for arg in args {
+                        scan_value(arg, names);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn scan_stmt(stmt: &Stmt, names: &mut HashSet<String>) {
+            match stmt {
+                Stmt::Let { value, .. }
+                | Stmt::Assign { value, .. }
+                | Stmt::IndexAssign { value, .. }
+                | Stmt::ListAppend { value, .. }
+                | Stmt::Expr(value) => scan_value(value, names),
+                Stmt::Print(values) => {
+                    for value in values {
+                        scan_value(value, names);
+                    }
+                }
+                Stmt::Return(value) => {
+                    if let Some(value) = value {
+                        scan_value(value, names);
+                    }
+                }
+                Stmt::If { test, body, orelse } => {
+                    scan_value(test, names);
+                    scan_stmt_slice(body, names);
+                    scan_stmt_slice(orelse, names);
+                }
+                Stmt::While { test, body } => {
+                    scan_value(test, names);
+                    scan_stmt_slice(body, names);
+                }
+                Stmt::For { iter, body, .. } => {
+                    scan_value(iter, names);
+                    scan_stmt_slice(body, names);
+                }
+                Stmt::Try {
+                    body,
+                    handlers,
+                    orelse,
+                    finalbody,
+                } => {
+                    scan_stmt_slice(body, names);
+                    for handler in handlers {
+                        scan_stmt_slice(&handler.body, names);
+                    }
+                    scan_stmt_slice(orelse, names);
+                    scan_stmt_slice(finalbody, names);
+                }
+                Stmt::With { body, .. } => scan_stmt_slice(body, names),
+                Stmt::Function { body, .. } => scan_stmt_slice(body, names),
+                Stmt::FieldAssign { object, value, .. } => {
+                    scan_value(object, names);
+                    scan_value(value, names);
+                }
+                Stmt::Destructure { value, .. } => scan_value(value, names),
+                Stmt::Raise(value) => {
+                    if let Some(value) = value {
+                        scan_value(value, names);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn scan_stmt_slice(stmts: &[Stmt], names: &mut HashSet<String>) {
+            for stmt in stmts {
+                scan_stmt(stmt, names);
+            }
+        }
+
+        let mut names = HashSet::new();
+        scan_stmt_slice(body, &mut names);
+        names.into_iter().collect()
     }
 
     fn emit_stmt(
@@ -2681,6 +3008,19 @@ impl RustCodegen {
                 // The target's type decides. A map always uses `insert` whatever
                 // the key's shape; a sequence keeps the bound-checked positional
                 // write below, which is also what computes the `IndexError`.
+                if Self::is_dynamic(target) {
+                    if indices.len() != 1 {
+                        return Err(anyhow::anyhow!(
+                            "dynamic dictionary assignment requires one key"
+                        ));
+                    }
+                    out.push_str(&format!(
+                        "{ind}__tarvos_dict_set(&mut {target}, {}, {});\n",
+                        Self::box_dynamic(&indices[0])?,
+                        Self::box_dynamic(value)?
+                    ));
+                    return Ok(());
+                }
                 let target_is_dict = matches!(Self::name_type(target), Some(Type::Dict { .. }));
                 // A string-literal key implies a map even when the target's
                 // type was never recorded, so it is kept as its own clause:
@@ -3032,6 +3372,111 @@ impl RustCodegen {
                 return_type,
                 body,
             } => {
+                if indent > 0 {
+                    let nested_name = format!(
+                        "__tarvos_nested_{}",
+                        name.chars()
+                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                            .collect::<String>()
+                    );
+                    let nested_params = params
+                        .iter()
+                        .map(|(pname, pty)| format!("{}: {}", pname, Self::type_to_rust(pty)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let nested_return =
+                        if *return_type == Type::Dynamic || matches!(return_type, Type::Union(_)) {
+                            "__TarvosValue".to_string()
+                        } else {
+                            Self::type_to_rust(return_type)
+                        };
+                    out.push_str(&format!(
+                        "{ind}fn {nested_name}({nested_params}) -> {nested_return} {{\n",
+                    ));
+                    let mut nested_declared = HashSet::new();
+                    let saved_ctx =
+                        std::mem::replace(ctx, EmitCtx::in_function(nested_return.clone()));
+                    ctx.in_fallible_fn = Self::function_is_fallible(body);
+                    for nested_stmt in body {
+                        Self::emit_stmt(out, nested_stmt, indent + 1, &mut nested_declared, ctx)?;
+                    }
+                    *ctx = saved_ctx;
+                    out.push_str(&format!("{ind}}}\n"));
+
+                    let capture_names = Self::nested_capture_names(body);
+                    let mut captures = Vec::new();
+                    let mut sync_in = Vec::new();
+                    let mut sync_out = Vec::new();
+                    for capture in &capture_names {
+                        let capture_var = format!(
+                            "__tarvos_capture_{}",
+                            capture
+                                .chars()
+                                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                                .collect::<String>()
+                        );
+                        captures.push(format!(
+                            "let {capture_var} = std::rc::Rc::new(std::cell::RefCell::new(__tarvos_scope_get({capture:?}.to_string())));"
+                        ));
+                        sync_in.push(format!(
+                            "__tarvos_scope_set({capture:?}.to_string(), {capture_var}.borrow().clone());"
+                        ));
+                        sync_out.push(format!(
+                            "{capture_var}.replace(__tarvos_scope_get({capture:?}.to_string()));"
+                        ));
+                    }
+                    let args_call = params
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (_, pty))| match pty {
+                            Type::Int | Type::Bool => format!(
+                                "__tarvos_to_int(__args.get({index}).unwrap_or(&__TarvosValue::None))"
+                            ),
+                            Type::Float => format!(
+                                "__tarvos_to_float(__args.get({index}).unwrap_or(&__TarvosValue::None))"
+                            ),
+                            Type::String => format!(
+                                "__args.get({index}).unwrap_or(&__TarvosValue::None).as_str().unwrap_or(\"\").to_string()"
+                            ),
+                            _ => format!(
+                                "__args.get({index}).unwrap_or(&__TarvosValue::None).clone()"
+                            ),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let call = if args_call.is_empty() {
+                        format!("{nested_name}()")
+                    } else {
+                        format!("{nested_name}({args_call})")
+                    };
+                    let wrapper_body = if nested_return == "__TarvosValue" {
+                        format!(
+                            "{} let __result = {}; {} __result",
+                            sync_in.join(" "),
+                            call,
+                            sync_out.join(" ")
+                        )
+                    } else if nested_return == "()" {
+                        format!(
+                            "{} {}; {} __TarvosValue::None",
+                            sync_in.join(" "),
+                            call,
+                            sync_out.join(" ")
+                        )
+                    } else {
+                        format!(
+                            "{} let __result = {}; {} __tarvos_scope_value(__result)",
+                            sync_in.join(" "),
+                            call,
+                            sync_out.join(" ")
+                        )
+                    };
+                    out.push_str(&format!("{ind}{}\n", captures.join("\n")));
+                    out.push_str(&format!(
+                        "{ind}let {name} = __TarvosValue::Func(std::rc::Rc::new(std::cell::RefCell::new(move |__args: Vec<__TarvosValue>| {{ {wrapper_body} }})));\n",
+                    ));
+                    return Ok(());
+                }
                 if name.starts_with("__tarvos_ctor_") {
                     let class_name = match return_type {
                         Type::Object(class_name) => class_name.as_str(),
@@ -3127,7 +3572,23 @@ impl RustCodegen {
                 if let Some((label, depth)) = deferred {
                     match value {
                         Some(v) => {
-                            let value_str = Self::emit_value(v, ctx)?;
+                            let value_str = match v {
+                                Value::Call { function, args, .. }
+                                    if Self::is_dynamic(function)
+                                        || Self::is_nested_function(function) =>
+                                {
+                                    let dynamic_args = args
+                                        .iter()
+                                        .map(Self::box_dynamic)
+                                        .collect::<Result<Vec<_>>>()?;
+                                    format!(
+                                        "__tarvos_dynamic_call(&{}, &[{}])",
+                                        function,
+                                        dynamic_args.join(", ")
+                                    )
+                                }
+                                _ => Self::emit_value(v, ctx)?,
+                            };
                             out.push_str(&format!(
                                 "{ind}__tarvos_ret{depth} = Some({value_str});\n{ind}__tarvos_flow{depth} = TryFlow::Returned;\n{ind}break '{label};\n"
                             ));
@@ -3139,7 +3600,35 @@ impl RustCodegen {
                         }
                     }
                 } else if let Some(v) = value {
-                    let value_str = Self::emit_value(v, ctx)?;
+                    let mut value_str = match v {
+                        Value::Call { function, args, .. }
+                            if Self::is_dynamic(function)
+                                || Self::is_nested_function(function) =>
+                        {
+                            let dynamic_args = args
+                                .iter()
+                                .map(Self::box_dynamic)
+                                .collect::<Result<Vec<_>>>()?;
+                            format!(
+                                "__tarvos_dynamic_call(&{}, &[{}])",
+                                function,
+                                dynamic_args.join(", ")
+                            )
+                        }
+                        _ => Self::emit_value(v, ctx)?,
+                    };
+                    if ctx.return_type.as_deref() == Some("__TarvosValue") {
+                        value_str = match v {
+                            Value::Name(name) => format!("__tarvos_identity(&{})", name),
+                            Value::Call { function, .. }
+                                if Self::is_dynamic(function)
+                                    || Self::is_nested_function(function) =>
+                            {
+                                value_str
+                            }
+                            _ => Self::box_dynamic(v)?,
+                        };
+                    }
                     // A fallible function returns its value wrapped, so the caller
                     // has something to match on.
                     if ctx.in_fallible_fn {
@@ -3408,7 +3897,17 @@ impl RustCodegen {
             // also what makes a `Str` print without quotes and a list print
             // the way `print` shows one.
             Value::Name(name) if Self::is_dynamic(name) => {
-                Ok(("{}".into(), format!("__tarvos_display(&{})", name)))
+                if SCOPE_NAMES.with(|names| names.borrow().contains(name)) {
+                    Ok((
+                        "{}".into(),
+                        format!(
+                            "__tarvos_display(&__tarvos_scope_get({:?}.to_string()))",
+                            name
+                        ),
+                    ))
+                } else {
+                    Ok(("{}".into(), format!("__tarvos_display(&{})", name)))
+                }
             }
             // Literal booleans: inline the Python-capitalised string directly
             Value::Bool(b) => {
@@ -4076,6 +4575,34 @@ impl RustCodegen {
                         let right_str = Self::box_dynamic(right)?;
                         return Ok(format!("__tarvos_eq(&{}, &{})", left_str, right_str));
                     }
+                    if matches!(
+                        op,
+                        BinaryOp::Lt | BinaryOp::LtEq | BinaryOp::Gt | BinaryOp::GtEq
+                    ) {
+                        let left_str = Self::box_dynamic(left)?;
+                        let right_str = Self::box_dynamic(right)?;
+                        let operator = match op {
+                            BinaryOp::Lt => "<",
+                            BinaryOp::LtEq => "<=",
+                            BinaryOp::Gt => ">",
+                            BinaryOp::GtEq => ">=",
+                            _ => unreachable!(),
+                        };
+                        return Ok(format!(
+                            "__tarvos_compare_op(&{}, &{}, {:?})",
+                            left_str, right_str, operator
+                        ));
+                    }
+                    if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                        let left_str = Self::box_dynamic(left)?;
+                        let right_str = Self::box_dynamic(right)?;
+                        let helper = if *op == BinaryOp::And {
+                            "__tarvos_and"
+                        } else {
+                            "__tarvos_or"
+                        };
+                        return Ok(format!("{helper}({left_str}, || {right_str})"));
+                    }
                     if let Some(runtime_op) = Self::dynamic_binop(op) {
                         let left_str = Self::box_dynamic(left)?;
                         let right_str = Self::box_dynamic(right)?;
@@ -4344,6 +4871,37 @@ impl RustCodegen {
                     .collect::<Result<Vec<_>>>()?;
                 let args_str = args_rendered.join(", ");
 
+                if function == "__tarvos_scope_get" {
+                    let [name] = args_rendered.as_slice() else {
+                        return Err(anyhow::anyhow!("scope lookup requires a name"));
+                    };
+                    let call = format!("__tarvos_scope_get_checked({name}.to_string())");
+                    return Ok(match ctx.try_stack.last().cloned() {
+                        Some((label, error_var)) => format!(
+                            "match {call} {{ Ok(__tarvos_v) => __tarvos_v, Err(__tarvos_e) => {{ {error_var} = Some(__tarvos_e); break '{label}; }} }}"
+                        ),
+                        None => format!(
+                            "{call}.unwrap_or_else(|__tarvos_e| __tarvos_uncaught(&__tarvos_e))"
+                        ),
+                    });
+                }
+
+                // A first-class function value is represented as
+                // __TarvosValue::Func. Dispatch variable calls through the
+                // tagged runtime instead of emitting an invalid Rust call.
+                if Self::is_dynamic(function) || Self::is_nested_function(function) {
+                    let dynamic_args = args_rendered
+                        .iter()
+                        .enumerate()
+                        .map(|(index, _)| Self::box_dynamic(&args[index]))
+                        .collect::<Result<Vec<_>>>()?;
+                    return Ok(format!(
+                        "__tarvos_dynamic_call(&{}, &[{}])",
+                        function,
+                        dynamic_args.join(", ")
+                    ));
+                }
+
                 // A function that can raise returns a `Result`. Inside a `try` the
                 // error is handed to that try; with no handler the call terminates,
                 // which is what an uncaught exception does in Python.
@@ -4360,6 +4918,43 @@ impl RustCodegen {
                 }
 
                 match function.as_str() {
+                    "__tarvos_dynamic_call" => {
+                        let [receiver, rest @ ..] = args_rendered.as_slice() else {
+                            return Err(anyhow::anyhow!("dynamic call requires a receiver"));
+                        };
+                        let boxed = rest
+                            .iter()
+                            .map(|arg| format!("__tarvos_scope_value({arg}.clone())"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("__tarvos_dynamic_call(&({receiver}), &[{boxed}])")
+                    }
+                    "__tarvos_delete_list_index" => {
+                        let [target, index] = args_rendered.as_slice() else {
+                            return Err(anyhow::anyhow!("indexed list deletion requires a target and index"));
+                        };
+                        format!("{{ let _ = tarvos_list_pop_at(&mut {}, ({}) as i64); }}", target, index)
+                    }
+                    "__tarvos_delete_dict_entry" => {
+                        let [target, key] = args_rendered.as_slice() else {
+                            return Err(anyhow::anyhow!("indexed dictionary deletion requires a target and key"));
+                        };
+                        format!("{{ let _ = tarvos_dict_pop(&mut {}, &{}, None); }}", target, key)
+                    }
+                    "__tarvos_delete_dynamic_index" => {
+                        let [target, key] = args_rendered.as_slice() else {
+                            return Err(anyhow::anyhow!("dynamic indexed deletion requires a target and key"));
+                        };
+                        format!("__tarvos_delete_dynamic_index(&{}, &{})", target, key)
+                    }
+                    "__tarvos_append_scope" => {
+                        let [name, item] = args_rendered.as_slice() else {
+                            return Err(anyhow::anyhow!(
+                                "__tarvos_append_scope requires a name and item"
+                            ));
+                        };
+                        format!("__tarvos_append_scope({name}.to_string(), __tarvos_scope_value({item}.clone()))")
+                    }
                     name if name.starts_with("__tarvos_ctor_") => {
                         format!("{}({})", name, args_str)
                     }
@@ -4898,6 +5493,14 @@ impl RustCodegen {
                 container_type,
                 element_type,
             } => {
+                if matches!(container_type, Type::Dynamic) {
+                    let container_str = Self::box_dynamic(container)?;
+                    let index_str = Self::box_dynamic(index)?;
+                    return Ok(format!(
+                        "__tarvos_index_value(&{}, &{})",
+                        container_str, index_str
+                    ));
+                }
                 // A statically-dynamic list is a plain `Vec<__TarvosValue>` at
                 // runtime, not a tagged `__TarvosValue::List`. The index value
                 // is boxed for uniformity, then unboxed through the runtime
@@ -4955,8 +5558,25 @@ impl RustCodegen {
                 lower,
                 upper,
                 step,
-                ..
+                container_type,
             } => {
+                if matches!(container_type, Type::Dynamic) {
+                    let container = Self::box_dynamic(container)?;
+                    let bound = |value: &Option<Box<Value>>| -> Result<String> {
+                        match value {
+                            Some(value) => {
+                                Ok(format!("Some(({}) as i64)", Self::emit_value(value, ctx)?))
+                            }
+                            None => Ok("None".to_string()),
+                        }
+                    };
+                    let lower = bound(lower)?;
+                    let upper = bound(upper)?;
+                    let step = bound(step)?;
+                    return Ok(format!(
+                        "__tarvos_slice_value(&{container}, {lower}, {upper}, {step})"
+                    ));
+                }
                 if step.is_some() {
                     return Err(anyhow::anyhow!(
                         "slice steps are not supported in native Rust codegen"
@@ -5123,6 +5743,9 @@ impl RustCodegen {
     /// compile. Each shape gets the helper that matches it.
     fn emit_truthiness(argument: &Value, rendered: &str) -> String {
         match argument {
+            Value::Name(name) if Self::is_dynamic(name) => {
+                format!("__tarvos_truthy(&{rendered})")
+            }
             Value::String(_) | Value::FormatString { .. } => {
                 format!("__tarvos_truthy_string(&{rendered})")
             }
@@ -5609,21 +6232,10 @@ impl RustCodegen {
             )),
             // `Dynamic` is a real, deliberate union: `merge_return_types` produces
             // it when a function returns different types on different paths. The
-            // tagged runtime is what can represent such a value, but a *function
-            // signature* is not covered by that runtime yet: the body still emits
-            // its returns as the concrete types it found (`10_i64`,
-            // `"hello".to_string()`), so a `-> __TarvosValue` signature produces
-            // Rust that does not compile, with the runtime type not even emitted.
-            //
-            // Letting it through turns an honest diagnostic into invalid Rust,
-            // which is strictly worse: the program is rejected either way, but now
-            // the rejection is a confusing type error instead of a nameable
-            // limitation. Rejecting here keeps the boundary where it was until
-            // boxing returns into `__TarvosValue` is actually implemented.
-            Type::Dynamic => Err(anyhow::anyhow!(
-                "a function whose {context} is a union of different types is not \
-                 supported natively yet; use --python-fallback"
-            )),
+            // tagged runtime represents this value. Function returns are boxed
+            // at the return site, and calls through dynamic function bindings
+            // dispatch through TarvosVal::call.
+            Type::Dynamic => Ok(()),
             Type::Array(inner) => Self::validate_native_type(inner, context),
             // A set is homogeneous by construction, so only its element type
             // has to be a native type.
@@ -5668,6 +6280,38 @@ impl RustCodegen {
     fn module_uses_dynamic_values(module: &Module, shadow_names: &HashSet<String>) -> bool {
         let mut module_variables = HashMap::new();
         let mut in_function = false;
+        fn contains_nested_function(stmts: &[Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                Stmt::Function { .. } => true,
+                Stmt::If { body, orelse, .. } => {
+                    contains_nested_function(body) || contains_nested_function(orelse)
+                }
+                Stmt::While { body, .. } | Stmt::For { body, .. } => contains_nested_function(body),
+                Stmt::Try {
+                    body,
+                    handlers,
+                    orelse,
+                    finalbody,
+                    ..
+                } => {
+                    contains_nested_function(body)
+                        || handlers
+                            .iter()
+                            .any(|handler| contains_nested_function(&handler.body))
+                        || contains_nested_function(orelse)
+                        || contains_nested_function(finalbody)
+                }
+                Stmt::With { body, .. } => contains_nested_function(body),
+                _ => false,
+            })
+        }
+        for statement in &module.statements {
+            if let Stmt::Function { body, .. } = statement {
+                if contains_nested_function(body) {
+                    in_function = true;
+                }
+            }
+        }
         for stmt in &module.statements {
             match stmt {
                 Stmt::Function { params, body, .. } => {
@@ -5740,12 +6384,16 @@ impl RustCodegen {
 
     fn can_shadow_rebind(expected: &Type, actual: &Type) -> bool {
         Self::types_compatible(expected, actual)
-            || matches!((expected, actual), (Type::Bool, Type::String) | (Type::String, Type::Bool))
+            || matches!(
+                (expected, actual),
+                (Type::Bool, Type::String) | (Type::String, Type::Bool)
+            )
     }
 
     /// Widen any name whose second binding has an incompatible type.
     fn statements_use_dynamic(stmts: &[Stmt], variables: &mut HashMap<String, Type>) {
         for stmt in stmts {
+            Self::mark_dynamic_statement_indices(stmt, variables);
             match stmt {
                 Stmt::Let { name, ty, value } => {
                     let inferred = Self::value_type(value, variables);
@@ -5806,6 +6454,140 @@ impl RustCodegen {
         }
     }
 
+    fn mark_dynamic_statement_indices(stmt: &Stmt, variables: &mut HashMap<String, Type>) {
+        let mismatched_key = match stmt {
+            Stmt::IndexAssign {
+                target, indices, ..
+            } => match (
+                variables.get(target),
+                indices
+                    .first()
+                    .map(|index| Self::value_type(index, variables)),
+            ) {
+                (Some(Type::Dict { key, .. }), Some(index_type)) => {
+                    index_type != **key && index_type != Type::Unknown && **key != Type::Unknown
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if mismatched_key {
+            if let Stmt::IndexAssign { target, .. } = stmt {
+                variables.insert(target.clone(), Type::Dynamic);
+            }
+        }
+        let mut mark = |value: &Value| Self::mark_dynamic_index_names(value, variables);
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::Assign { value, .. }
+            | Stmt::Expr(value)
+            | Stmt::Return(Some(value))
+            | Stmt::Raise(Some(value)) => mark(value),
+            Stmt::Destructure { value, .. } => mark(value),
+            Stmt::FieldAssign { object, value, .. } => {
+                mark(object);
+                mark(value);
+            }
+            Stmt::Print(values) => values.iter().for_each(&mut mark),
+            Stmt::IndexAssign { indices, value, .. } => {
+                indices.iter().for_each(&mut mark);
+                mark(value);
+            }
+            Stmt::If { test, .. } | Stmt::While { test, .. } => mark(test),
+            Stmt::For { iter, .. } => mark(iter),
+            Stmt::With { items, .. } => {
+                for item in items {
+                    mark(&item.context_expr);
+                }
+            }
+            Stmt::ListAppend { value, .. } => mark(value),
+            _ => {}
+        }
+    }
+
+    fn mark_dynamic_index_names(value: &Value, variables: &mut HashMap<String, Type>) {
+        match value {
+            Value::Field { object, .. }
+            | Value::Unary {
+                operand: object, ..
+            } => Self::mark_dynamic_index_names(object, variables),
+            Value::Binary { left, right, .. } => {
+                Self::mark_dynamic_index_names(left, variables);
+                Self::mark_dynamic_index_names(right, variables);
+            }
+            Value::Call { args, .. }
+            | Value::List { elements: args, .. }
+            | Value::Tuple { elements: args, .. } => {
+                for arg in args {
+                    Self::mark_dynamic_index_names(arg, variables);
+                }
+            }
+            Value::ListComp {
+                iter,
+                element,
+                condition,
+                ..
+            } => {
+                Self::mark_dynamic_index_names(iter, variables);
+                Self::mark_dynamic_index_names(element, variables);
+                if let Some(condition) = condition {
+                    Self::mark_dynamic_index_names(condition, variables);
+                }
+            }
+            Value::Dict { keys, values, .. } => {
+                for value in keys.iter().chain(values) {
+                    Self::mark_dynamic_index_names(value, variables);
+                }
+            }
+            Value::Index {
+                container,
+                index,
+                container_type,
+                ..
+            } => {
+                if matches!(container_type, Type::Dynamic) {
+                    if let Value::Name(name) = container.as_ref() {
+                        variables.insert(name.clone(), Type::Dynamic);
+                    }
+                }
+                Self::mark_dynamic_index_names(container, variables);
+                Self::mark_dynamic_index_names(index, variables);
+            }
+            Value::Slice {
+                container,
+                lower,
+                upper,
+                step,
+                ..
+            } => {
+                Self::mark_dynamic_index_names(container, variables);
+                for bound in [lower, upper, step].into_iter().flatten() {
+                    Self::mark_dynamic_index_names(bound, variables);
+                }
+            }
+            Value::MethodCall { object, args, .. } => {
+                Self::mark_dynamic_index_names(object, variables);
+                for arg in args {
+                    Self::mark_dynamic_index_names(arg, variables);
+                }
+            }
+            Value::FormatString { parts } => {
+                for part in parts {
+                    if let tarvos_ir::FormatPart::Value { value, .. } = part {
+                        Self::mark_dynamic_index_names(value, variables);
+                    }
+                }
+            }
+            Value::Name(_)
+            | Value::Int(_)
+            | Value::Int128(_)
+            | Value::Float(_)
+            | Value::String(_)
+            | Value::Bool(_)
+            | Value::None => {}
+        }
+    }
+
     /// A name seen only in an assignment, with no prior `let`.
     ///
     /// The value is overwritten immediately on the next line, so the initial one
@@ -5841,7 +6623,7 @@ impl RustCodegen {
                 .map(Self::box_dynamic)
                 .collect::<Result<Vec<_>>>()?;
             format!(
-                "__TarvosValue::List(vec![{}])",
+                "__TarvosValue::List(std::rc::Rc::new(std::cell::RefCell::new(vec![{}])))",
                 parts.join(", ")
             )
         }
@@ -5851,7 +6633,7 @@ impl RustCodegen {
                 .map(Self::box_dynamic)
                 .collect::<Result<Vec<_>>>()?;
             format!(
-                "__TarvosValue::Tuple(vec![{}])",
+                "__TarvosValue::Tuple(std::rc::Rc::new(std::cell::RefCell::new(vec![{}])))",
                 parts.join(", ")
             )
         }
@@ -5860,23 +6642,71 @@ impl RustCodegen {
                 .iter()
                 .zip(values.iter())
                 .map(|(key, item)| {
-                    // A dict key can be any hashable value and the runtime keys
-                    // on `String`, so a non-string key is rendered the way
-                    // `print` would show it.
-                    let key_text = match key {
-                        Value::String(text) => text.clone(),
-                        other => Self::literal_text(other)?,
-                    };
                     Ok(format!(
-                        "({:?}.to_string(), {})",
-                        key_text,
+                        "({}, {})",
+                        Self::box_dynamic(key)?,
                         Self::box_dynamic(item)?
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
             format!("__tarvos_map_of(&[{}])", pairs.join(", "))
         }
-Value::Binary { left, op, right, .. } => {
+        Value::Index {
+            container, index, ..
+        } => format!(
+            "__tarvos_index_value(&{}, &{})",
+            Self::box_dynamic(container)?,
+            Self::box_dynamic(index)?
+        ),
+        Value::Slice {
+            container,
+            lower,
+            upper,
+            step,
+            ..
+        } => {
+            let bound = |value: &Option<Box<Value>>| -> Result<String> {
+                match value {
+                    Some(value) => Ok(format!(
+                        "Some(__tarvos_to_int(&{}))",
+                        Self::box_dynamic(value)?
+                    )),
+                    None => Ok("None".to_string()),
+                }
+            };
+            format!(
+                "__tarvos_slice_value(&{}, {}, {}, {})",
+                Self::box_dynamic(container)?,
+                bound(lower)?,
+                bound(upper)?,
+                bound(step)?
+            )
+        }
+        Value::Call { function, args, .. } => {
+            let args = args
+                .iter()
+                .map(|arg| Self::emit_value(arg, &EmitCtx::top_level()))
+                .collect::<Result<Vec<_>>>()?;
+            format!("{function}({})", args.join(", "))
+        }
+        Value::MethodCall {
+            object,
+            method,
+            args,
+            ..
+        } => {
+            let args = args
+                .iter()
+                .map(Self::box_dynamic)
+                .collect::<Result<Vec<_>>>()?;
+            format!(
+                "__tarvos_method_call(&{}, {:?}, &[{}])",
+                Self::box_dynamic(object)?,
+                method,
+                args.join(", ")
+            )
+        }
+        Value::Binary { left, op, right, .. } => {
             let left_str = Self::box_dynamic(left)?;
             let right_str = Self::box_dynamic(right)?;
             format!(
@@ -5907,13 +6737,9 @@ Value::Binary { left, op, right, .. } => {
     })
     }
 
-    /// Whether a value reads a name that is emitted as a tagged value.
-    ///
-    /// Only a bare name can be dynamic today. A larger expression that happens to
-    /// mention one is emitted in its own type first and then boxed by
-    /// `box_dynamic`, which is why the check stops at the name.
+    /// Whether an expression is already emitted as a tagged value.
     fn is_dynamic_operand(value: &Value) -> bool {
-        matches!(value, Value::Name(name) if Self::is_dynamic(name))
+        Self::value_is_dynamic(value)
     }
 
     /// The runtime operation matching an IR one, or `None` when there is no
@@ -5931,6 +6757,8 @@ Value::Binary { left, op, right, .. } => {
             BinaryOp::Mod => Ir::Mod,
             BinaryOp::Pow => Ir::Pow,
             BinaryOp::FloorDiv => Ir::FloorDiv,
+            BinaryOp::In => Ir::In,
+            BinaryOp::NotIn => Ir::NotIn,
             _ => return None,
         })
     }
@@ -5944,9 +6772,19 @@ Value::Binary { left, op, right, .. } => {
     fn value_is_dynamic(value: &Value) -> bool {
         match value {
             Value::Name(name) => Self::is_dynamic(name),
-            // An operation involving a tagged value is itself tagged, and `ty` is
-            // what lowering inferred, so checking it covers both sides at once.
-            Value::Binary { ty, .. } | Value::Unary { ty, .. } => matches!(ty, Type::Dynamic),
+            Value::Binary { ty, .. }
+            | Value::Unary { ty, .. }
+            | Value::Call {
+                return_type: ty, ..
+            }
+            | Value::MethodCall {
+                return_type: ty, ..
+            } => matches!(ty, Type::Dynamic),
+            Value::Index { element_type, .. } => matches!(element_type, Type::Dynamic),
+            Value::Slice {
+                container_type: Type::Dynamic,
+                ..
+            } => true,
             _ => false,
         }
     }
@@ -5965,26 +6803,10 @@ Value::Binary { left, op, right, .. } => {
             Ir::Mod => "Mod",
             Ir::Pow => "Pow",
             Ir::FloorDiv => "FloorDiv",
-            // Unreachable: `dynamic_binop` only produces the seven above.
+            Ir::In => "In",
+            Ir::NotIn => "NotIn",
             other => panic!("no runtime operation named for {:?}", other),
         }
-    }
-
-    /// The rendered form of a literal, used when a dict key must become a string.
-    fn literal_text(value: &Value) -> Result<String> {
-        Ok(match value {
-            Value::Int(v) => v.to_string(),
-            Value::Int128(v) => v.to_string(),
-            Value::Float(v) => v.to_string(),
-            Value::Bool(v) => (if *v { "True" } else { "False" }).to_string(),
-            Value::String(v) => v.clone(),
-            other => {
-                return Err(anyhow::anyhow!(
-                    "dictionary key {} is not a literal that can be used natively",
-                    Self::value_kind(other)
-                ))
-            }
-        })
     }
 
     /// A short description of an IR value, used only in error messages.
@@ -6012,6 +6834,105 @@ Value::Binary { left, op, right, .. } => {
     /// value on the line that discovers the change: Rust would already have fixed
     /// the type. So the decision is made for the whole program first, and emission
     /// just follows it.
+    fn scope_names(module: &Module) -> HashSet<String> {
+        fn scan_value(value: &Value, names: &mut HashSet<String>) {
+            match value {
+                Value::Call { function, args, .. }
+                    if function == "__tarvos_scope_get" || function == "__tarvos_scope_set" =>
+                {
+                    if let Some(Value::String(name)) = args.first() {
+                        names.insert(name.clone());
+                    }
+                }
+                Value::Call { args, .. } => {
+                    for arg in args {
+                        scan_value(arg, names);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn scan_stmts(stmts: &[Stmt], names: &mut HashSet<String>) {
+            for stmt in stmts {
+                match stmt {
+                    Stmt::Print(values) => {
+                        for value in values {
+                            scan_value(value, names);
+                            if let Value::Name(name) = value {
+                                names.insert(name.clone());
+                            }
+                        }
+                    }
+                    Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::Expr(value) => {
+                        scan_value(value, names);
+                    }
+                    Stmt::If { test, body, orelse } => {
+                        scan_value(test, names);
+                        scan_stmts(body, names);
+                        scan_stmts(orelse, names);
+                    }
+                    Stmt::Function { body, .. } => scan_stmts(body, names),
+                    _ => {}
+                }
+            }
+        }
+        let mut names = HashSet::new();
+        for stmt in &module.statements {
+            if let Stmt::Function { body, .. } = stmt {
+                for nested in body {
+                    if let Stmt::Function {
+                        body: nested_body, ..
+                    } = nested
+                    {
+                        scan_stmts(nested_body, &mut names);
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    fn nested_function_names(module: &Module) -> HashSet<String> {
+        fn scan_stmts(stmts: &[Stmt], names: &mut HashSet<String>) {
+            for stmt in stmts {
+                match stmt {
+                    Stmt::Function { name, body, .. } => {
+                        names.insert(name.clone());
+                        scan_stmts(body, names);
+                    }
+                    Stmt::If { body, orelse, .. } => {
+                        scan_stmts(body, names);
+                        scan_stmts(orelse, names);
+                    }
+                    Stmt::While { body, .. } | Stmt::For { body, .. } => scan_stmts(body, names),
+                    Stmt::Try {
+                        body,
+                        handlers,
+                        orelse,
+                        finalbody,
+                        ..
+                    } => {
+                        scan_stmts(body, names);
+                        for handler in handlers {
+                            scan_stmts(&handler.body, names);
+                        }
+                        scan_stmts(orelse, names);
+                        scan_stmts(finalbody, names);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut names = HashSet::new();
+        for stmt in &module.statements {
+            if let Stmt::Function { body, .. } = stmt {
+                scan_stmts(body, &mut names);
+            }
+        }
+        names
+    }
+
     fn dynamic_names(module: &Module, shadow_names: &HashSet<String>) -> HashSet<String> {
         fn walk(
             stmts: &[Stmt],
@@ -6019,6 +6940,13 @@ Value::Binary { left, op, right, .. } => {
             found: &mut HashSet<String>,
         ) {
             for stmt in stmts {
+                RustCodegen::mark_dynamic_statement_indices(stmt, variables);
+                found.extend(
+                    variables
+                        .iter()
+                        .filter(|(_, ty)| matches!(ty, Type::Dynamic))
+                        .map(|(name, _)| name.clone()),
+                );
                 match stmt {
                     Stmt::Let { name, ty, value } => {
                         let inferred = RustCodegen::value_type(value, variables);
@@ -6070,6 +6998,19 @@ Value::Binary { left, op, right, .. } => {
                         }
                         walk(orelse, variables, found);
                         walk(finalbody, variables, found);
+                    }
+                    Stmt::Function { name, body, .. } => {
+                        found.insert(name.clone());
+                        for nested in body {
+                            if let Stmt::Print(values) = nested {
+                                for value in values {
+                                    if let Value::Name(read) = value {
+                                        found.insert(read.clone());
+                                    }
+                                }
+                            }
+                        }
+                        walk(body, variables, found);
                     }
                     _ => {}
                 }
@@ -6420,7 +7361,7 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_runtime_list_sort_does_not_require_ord() {
+    fn dynamic_runtime_list_uses_shared_value_storage() {
         let module = Module {
             statements: vec![Stmt::Let {
                 name: "items".to_string(),
@@ -6432,7 +7373,10 @@ mod tests {
             }],
         };
         let code = RustCodegen::generate(&module).unwrap();
-        assert!(code.contains("items.sort_by(|left, right|"), "{code}");
+        assert!(
+            code.contains("__TarvosValue::List(std::rc::Rc::new"),
+            "{code}"
+        );
         assert!(!code.contains("items.sort();"), "{code}");
     }
 

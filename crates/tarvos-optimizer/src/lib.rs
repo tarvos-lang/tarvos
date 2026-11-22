@@ -2349,11 +2349,17 @@ mod tests {
         let optimized = Optimizer::common_subexpression_elimination(&module).unwrap();
         assert!(matches!(
             &optimized.statements[2],
-            Stmt::Let { value: Value::Int(0), .. }
+            Stmt::Let {
+                value: Value::Int(0),
+                ..
+            }
         ));
         assert!(matches!(
             &optimized.statements[4],
-            Stmt::Let { value: Value::Int(0), .. }
+            Stmt::Let {
+                value: Value::Int(0),
+                ..
+            }
         ));
     }
 

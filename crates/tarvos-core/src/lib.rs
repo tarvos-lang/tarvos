@@ -874,6 +874,11 @@ fn convert_ruff_stmt(statement: ruff::Stmt) -> tarvos_ast::Stmt {
                 },
             }
         }
+        ruff::Stmt::Global { names } => Stmt::Global { names },
+        ruff::Stmt::Nonlocal { names } => Stmt::Nonlocal { names },
+        ruff::Stmt::Delete { targets } => Stmt::Delete {
+            targets: targets.into_iter().map(convert_ruff_expr).collect(),
+        },
         ruff::Stmt::Expr(value) => Stmt::Expr {
             value: convert_ruff_expr(value),
         },

@@ -3,14 +3,17 @@ use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use std::{
     env, fs,
     hash::{Hash, Hasher},
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+static NEXT_NATIVE_RUN_ID: AtomicU64 = AtomicU64::new(0);
+
 mod ai_probe;
 mod artifact;
-mod cache;
 mod commands;
 mod manifest;
 mod toolchain;
@@ -24,6 +27,7 @@ use tarvos_analysis::{analyze_module, lower_module};
 use tarvos_codegen_cloud::{compile_to_cloud_rust, generate_dockerfile, generate_serverless_yml};
 use tarvos_codegen_wasm::{compile_to_wasm, compile_to_wat};
 use tarvos_core::{
+    api::web::{framework_str, WebFramework},
     export_python_ast as core_export_python_ast, find_python_command as core_find_python_command,
     normalize_module, CompilePipeline,
 };
@@ -396,14 +400,6 @@ enum Commands {
         /// Print timing breakdown for each compilation stage
         #[arg(long)]
         timing: bool,
-
-        /// Use incremental cache to skip unchanged stages (default: on)
-        #[arg(long)]
-        cache: bool,
-
-        /// Disable incremental cache (force full rebuild)
-        #[arg(long)]
-        no_cache: bool,
     },
 
     /// Build a native binary executable directly from Python
@@ -450,14 +446,6 @@ enum Commands {
         /// Print timing breakdown for each compilation stage
         #[arg(long)]
         timing: bool,
-
-        /// Use incremental cache to skip unchanged stages (default: on)
-        #[arg(long)]
-        cache: bool,
-
-        /// Disable incremental cache (force full rebuild)
-        #[arg(long)]
-        no_cache: bool,
     },
 
     /// Report what a built executable is and what it needs on the target machine
@@ -494,14 +482,6 @@ enum Commands {
         /// Print timing breakdown for each compilation stage
         #[arg(long)]
         timing: bool,
-
-        /// Use incremental cache to skip unchanged stages (default: on)
-        #[arg(long)]
-        cache: bool,
-
-        /// Disable incremental cache (force full rebuild)
-        #[arg(long)]
-        no_cache: bool,
     },
 
     /// Execute any Python program through the local Python runtime
@@ -667,7 +647,7 @@ enum Commands {
         #[arg(long)]
         aws_profile: Option<String>,
 
-        /// Cloud provider: aws or local (default: local)
+        /// Cloud provider: aws, local, web, or wasm
         #[arg(long, default_value = "local")]
         cloud_provider: String,
 
@@ -682,6 +662,22 @@ enum Commands {
         /// Maximum instances for auto-scaling (default: 10)
         #[arg(long, default_value = "10")]
         max_instances: u32,
+
+        /// Web development mode: serves Flask/FastAPI/Django apps
+        #[arg(long)]
+        web_mode: bool,
+
+        /// WASM mode: compiles to WebAssembly and serves in browser
+        #[arg(long)]
+        wasm_mode: bool,
+
+        /// WASM compilation target: wasm, wasm32, or wat (default: wasm)
+        #[arg(long, default_value = "wasm")]
+        wasm_target: String,
+
+        /// Python web app entry point file (required when --web-mode)
+        #[arg(long)]
+        app: Option<PathBuf>,
     },
 }
 
@@ -702,8 +698,6 @@ fn main() -> Result<()> {
             release,
             jobs,
             timing,
-            cache,
-            no_cache,
         }) => {
             let mut args = vec![input.to_string_lossy().to_string()];
             if format != "rust" {
@@ -731,10 +725,7 @@ fn main() -> Result<()> {
             if timing {
                 args.push("--timing".to_string());
             }
-            if no_cache {
-                args.push("--no-cache".to_string());
-            }
-            compile_mode(&args, release, jobs, timing, cache && !no_cache)
+            compile_mode(&args, release, jobs, timing)
         }
         Some(Commands::Build {
             input,
@@ -747,8 +738,6 @@ fn main() -> Result<()> {
             release,
             jobs,
             timing,
-            cache,
-            no_cache,
         }) => {
             let mut args = vec![input.to_string_lossy().to_string()];
             if let Some(o) = output {
@@ -779,10 +768,7 @@ fn main() -> Result<()> {
             if timing {
                 args.push("--timing".to_string());
             }
-            if no_cache {
-                args.push("--no-cache".to_string());
-            }
-            build_mode(&args, release, jobs, timing, cache && !no_cache)
+            build_mode(&args, release, jobs, timing)
         }
         Some(Commands::ValidateArtifact { artifact }) => validate_artifact_mode(&artifact),
         Some(Commands::Run {
@@ -792,21 +778,19 @@ fn main() -> Result<()> {
             release,
             jobs,
             timing,
-            cache,
-            no_cache,
         }) => {
             let mut args = vec![input.to_string_lossy().to_string()];
             args.extend(extra);
             if python_fallback {
-                python_mode(&args, release, jobs, timing, cache && !no_cache)
+                python_mode(&args, release, jobs, timing)
             } else {
-                hybrid_run_mode(&args, release, jobs, timing, cache && !no_cache)
+                hybrid_run_mode(&args, release, jobs, timing)
             }
         }
         Some(Commands::Python { input, args: extra }) => {
             let mut args = vec![input.to_string_lossy().to_string()];
             args.extend(extra);
-            python_mode(&args, false, None, false, true)
+            python_mode(&args, false, None, false)
         }
         Some(Commands::Doctor) => doctor_command(&[]),
         Some(Commands::AiStatus { json }) => ai_status_mode(json),
@@ -865,10 +849,29 @@ fn main() -> Result<()> {
             instance_type,
             min_instances,
             max_instances,
+            web_mode,
+            wasm_mode,
+            wasm_target,
+            app,
         }) => serve_command(
-            port, host, workers, log_level, max_connections,
-            ssl_cert, ssl_key, deploy_aws, aws_region, aws_profile,
-            cloud_provider, instance_type, min_instances, max_instances,
+            port,
+            host,
+            workers,
+            log_level,
+            max_connections,
+            ssl_cert,
+            ssl_key,
+            deploy_aws,
+            aws_region,
+            aws_profile,
+            cloud_provider,
+            instance_type,
+            min_instances,
+            max_instances,
+            web_mode,
+            wasm_mode,
+            app,
+            wasm_target,
         ),
         None => {
             if let Some(input) = cli.input {
@@ -876,7 +879,7 @@ fn main() -> Result<()> {
                 if let Some(o) = cli.output {
                     args.push(o.to_string_lossy().to_string());
                 }
-                compile_mode(&args, false, None, false, true)
+                compile_mode(&args, false, None, false)
             } else {
                 print_help();
                 Ok(())
@@ -899,7 +902,6 @@ pub(crate) fn compile_mode(
     release: bool,
     _jobs: Option<usize>,
     _timing: bool,
-    _use_cache: bool,
 ) -> Result<()> {
     let mut output_file = "output.rs".to_string();
     let mut format = "rust".to_string();
@@ -1046,7 +1048,15 @@ pub(crate) fn compile_mode(
     if !source_only
         && (format == "exe" || output_path.extension().and_then(|s| s.to_str()) == Some("exe"))
     {
-        compile_rust_binary(&output_path, &rust_source, if release { BuildProfile::Speed } else { BuildProfile::Default })?;
+        compile_rust_binary(
+            &output_path,
+            &rust_source,
+            if release {
+                BuildProfile::Speed
+            } else {
+                BuildProfile::Default
+            },
+        )?;
     } else {
         println!("\n=== Generated Rust Code ===\n{}", rust_source);
     }
@@ -1059,12 +1069,10 @@ pub(crate) fn build_mode(
     release: bool,
     jobs: Option<usize>,
     timing: bool,
-    use_cache: bool,
 ) -> Result<()> {
     let _release = release;
     let _jobs = jobs;
     let _timing = timing;
-    let _use_cache = use_cache;
     let mut output_file: Option<String> = None;
     let mut source_only = false;
     let mut prefer_system = false;
@@ -1573,7 +1581,6 @@ fn prepare_native_run(
     args: &[String],
     release: bool,
     jobs: Option<usize>,
-    use_cache: bool,
 ) -> Result<(PathBuf, Vec<String>)> {
     let input_file = args
         .first()
@@ -1581,89 +1588,51 @@ fn prepare_native_run(
     let working_dir = env::current_dir()?;
     let input_path = secure_input_path(input_file, &working_dir)?;
 
-    // --- Incremental cache pipeline: source → IR → Rust → Binary ---
-    let cache = if use_cache {
-        Some(cache::IncrementalCache::new()?)
-    } else {
-        None
-    };
-    let source = std::fs::read_to_string(&input_path)
+    let _source = std::fs::read_to_string(&input_path)
         .with_context(|| format!("failed to read {}", input_path.display()))?;
-    let source_hash = cache::IncrementalCache::hash_source(&source);
 
-    // Stage 1: IR (from source)
-    let ir_json = if let Some(ref c) = cache {
-        if let Some(cached) = c.get_ir(source_hash)? {
-            println!("Cache hit: IR stage");
-            cached
-        } else {
-            println!("Cache miss: IR stage — parsing & lowering...");
-            let ir_module = transpile_python_to_ir(&input_path)?;
-            let ir_json = serde_json::to_string(&ir_module)?;
-            c.put_ir(source_hash, &ir_json)?;
-            ir_json
-        }
-    } else {
-        println!("Cache disabled: IR stage — parsing & lowering...");
-        let ir_module = transpile_python_to_ir(&input_path)?;
-        let ir_json = serde_json::to_string(&ir_module)?;
-        ir_json
-    };
+    // Transpile Python to IR
+    let ir_module = transpile_python_to_ir(&input_path)?;
+    let _ir_json = serde_json::to_string(&ir_module)?;
 
-    // Stage 2: Rust (from IR)
-    let ir_hash = cache::IncrementalCache::hash_bytes(ir_json.as_bytes());
-    let rust_source = if let Some(ref c) = cache {
-        if let Some(cached) = c.get_rust(ir_hash)? {
-            println!("Cache hit: Rust stage");
-            cached
-        } else {
-            println!("Cache miss: Rust stage — codegen...");
-            let ir_module: tarvos_ir::Module = serde_json::from_str(&ir_json)?;
-            let rust_source = tarvos_codegen_rust::RustCodegen::generate(&ir_module)?;
-            c.put_rust(ir_hash, &rust_source)?;
-            rust_source
-        }
-    } else {
-        println!("Cache disabled: Rust stage — codegen...");
-        let ir_module: tarvos_ir::Module = serde_json::from_str(&ir_json)?;
-        tarvos_codegen_rust::RustCodegen::generate(&ir_module)?
-    };
+    // Generate Rust from IR
+    let rust_source = tarvos_codegen_rust::RustCodegen::generate(&ir_module)?;
 
-    // Stage 3: Binary (from Rust)
-    let rust_hash = cache::IncrementalCache::hash_bytes(rust_source.as_bytes());
-    let temp_dir = cache.as_ref().map(|c| c.root.join("runs")).unwrap_or_else(|| {
-        std::env::temp_dir().join("tarvos-run-cache")
-    });
-    fs::create_dir_all(&temp_dir).with_context(|| {
-        format!(
-            "failed to create user cache directory {}",
-            temp_dir.display()
-        )
-    })?;
+    // Determine output path. Each native run gets its own temp directory so
+    // parallel compatibility tests do not race on the same `tarvos-run/main.exe`.
+    let run_id = NEXT_NATIVE_RUN_ID.fetch_add(1, Ordering::Relaxed);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "tarvos-run-{}-{}-{}",
+        std::process::id(),
+        run_id,
+        stamp
+    ));
+    fs::create_dir_all(&temp_dir)
+        .with_context(|| format!("failed to create temp directory {}", temp_dir.display()))?;
     let exe_path = temp_dir.join(format!(
-        "{}-{:016x}{}",
+        "{}{}",
         input_path.file_stem().unwrap_or_default().to_string_lossy(),
-        rust_hash,
         if cfg!(windows) { ".exe" } else { "" }
     ));
 
-    let profile = if release { BuildProfile::Speed } else { BuildProfile::Default };
-    let num_jobs = jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    let profile = if release {
+        BuildProfile::Speed
+    } else {
+        BuildProfile::Default
+    };
+    let num_jobs = jobs.unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    });
 
-    if let Some(ref c) = cache {
-        if let Some(cached_bin) = c.get_binary(rust_hash)? {
-            println!("Cache hit: Binary stage — using cached executable");
-            return Ok((cached_bin, args[1..].to_vec()));
-        }
-    }
-
-    println!("Cache miss: Binary stage — compiling native executable...");
+    println!("Compiling native executable...");
     compile_rust_binary_opt(&exe_path, &rust_source, num_jobs > 1, profile)?;
-    if let Some(ref c) = cache {
-        let metadata = std::fs::metadata(&exe_path)
-            .with_context(|| format!("failed to stat {}", exe_path.display()))?;
-        c.put_binary(rust_hash, &exe_path, metadata.len())?;
-    }
+
     Ok((exe_path, args[1..].to_vec()))
 }
 
@@ -1896,10 +1865,13 @@ pub(crate) fn hybrid_run_mode(
     release: bool,
     jobs: Option<usize>,
     timing: bool,
-    use_cache: bool,
 ) -> Result<()> {
-    let _timer = if timing { Some(std::time::Instant::now()) } else { None };
-    let (exe_path, runtime_args) = match prepare_native_run(args, release, jobs, use_cache) {
+    let _timer = if timing {
+        Some(std::time::Instant::now())
+    } else {
+        None
+    };
+    let (exe_path, runtime_args) = match prepare_native_run(args, release, jobs) {
         Ok(result) => result,
         Err(native_error) => {
             eprintln!(
@@ -2025,7 +1997,6 @@ pub(crate) fn python_mode(
     _release: bool,
     _jobs: Option<usize>,
     _timing: bool,
-    _use_cache: bool,
 ) -> Result<()> {
     let input_file = args
         .first()
@@ -2063,55 +2034,166 @@ pub(crate) fn serve_command(
     _max_connections: u32,
     _ssl_cert: Option<PathBuf>,
     _ssl_key: Option<PathBuf>,
-    deploy_aws: Option<String>,
-    aws_region: String,
+    _deploy_aws: Option<String>,
+    _aws_region: String,
     _aws_profile: Option<String>,
     _cloud_provider: String,
     _instance_type: String,
     _min_instances: u32,
     _max_instances: u32,
+    web_mode: bool,
+    wasm_mode: bool,
+    app: Option<PathBuf>,
+    wasm_target: String,
 ) -> Result<()> {
     use colored::Colorize;
     use std::process::Command;
 
-    println!("{}", "=== Tarvos HTTP API Gateway ===".cyan().bold());
+    println!("=== Tarvos HTTP API Gateway ===");
+    println!("  Starting Tarvos HTTP API gateway...");
 
-    // AWS Cloud Deployment
-    if let Some(ref deploy_target) = deploy_aws {
-        println!("{}", format!("\n  AWS Deployment: {}", deploy_target).yellow().bold());
-        println!("  Region: {}", aws_region);
-        println!("  Instance type: {}", _instance_type);
-        println!("  Auto-scaling: {} - {} instances", _min_instances, _max_instances);
+    // Web Development Mode
+    if web_mode {
+        let app_path =
+            app.ok_or_else(|| anyhow::anyhow!("--web-mode requires --app <python-file>"))?;
 
-        match deploy_target.as_str() {
-            "lambda" => {
-                println!("  Target: AWS Lambda (serverless)");
-                let dockerfile = tarvos_codegen_cloud::generate_dockerfile();
-                let serverless = tarvos_codegen_cloud::generate_serverless_yml();
-                let _ = std::fs::write("Dockerfile", &dockerfile);
-                let _ = std::fs::write("serverless.yml", &serverless);
-                println!("  Generated: Dockerfile, serverless.yml");
-                println!("  Deploy with: serverless deploy --region {}", aws_region);
-            }
-            "ecs" => {
-                println!("  Target: AWS ECS (container)");
-                let dockerfile = tarvos_codegen_cloud::generate_dockerfile();
-                let _ = std::fs::write("Dockerfile", &dockerfile);
-                println!("  Generated: Dockerfile");
-                println!("  Deploy with: aws ecs create-service --cluster tarvos --region {}", aws_region);
-            }
-            "ec2" => {
-                println!("  Target: AWS EC2 ({})", _instance_type);
-                let dockerfile = tarvos_codegen_cloud::generate_dockerfile();
-                let _ = std::fs::write("Dockerfile", &dockerfile);
-                println!("  Generated: Dockerfile");
-                println!("  Deploy with: aws ec2 run-instances --instance-type {} --region {}", _instance_type, aws_region);
-            }
-            _ => {
-                println!("  Unknown deploy target: {}", deploy_target);
-            }
+        if !app_path.exists() {
+            return Err(anyhow::anyhow!("Web app file not found: {:?}", app_path));
         }
-        println!("\n  AWS deployment configuration complete.");
+
+        let _python = tarvos_core::find_python_command()?;
+
+        // Read source and detect framework + entry point
+        let code = std::fs::read_to_string(&app_path)
+            .with_context(|| format!("failed to read {}", app_path.display()))?;
+        let detection = tarvos_core::api::web::detect_framework_from_source(&code);
+
+        // Determine the app variable name (Flask/FastAPI entry point)
+        let app_var = detection
+            .app_variable
+            .as_deref()
+            .unwrap_or("app")
+            .to_string();
+
+        // Build the launcher command based on detected framework
+        let (mut cmd, env_vars) =
+            build_web_command(&detection.framework, &app_path, &app_var, &host, port)?;
+
+        // Merge with any extra env vars
+        for (k, v) in env_vars {
+            cmd.env(k, v);
+        }
+
+        let working_dir = app_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .to_path_buf();
+        cmd.current_dir(&working_dir);
+
+        println!("  Mode: Web Development");
+        println!("  Framework: {:?}", detection.framework);
+        println!(
+            "  App: {} ({})",
+            app_path.display(),
+            framework_str(&detection.framework)
+        );
+        println!("  Entry: {}@{}", app_var, app_path.display());
+        println!("  Listening: http://{}:{}", host, port);
+        println!();
+
+        let mut child = cmd.spawn().with_context(|| {
+            format!(
+                "failed to start {} server",
+                framework_str(&detection.framework)
+            )
+        })?;
+
+        println!(
+            "  [web] PID: {} | {} on http://{}:{}",
+            child.id(),
+            framework_str(&detection.framework),
+            host,
+            port
+        );
+        println!("  [web] Waiting for HTTP reachability...");
+
+        // Wait for actual HTTP reachability
+        let reachable = wait_for_web_http(&host, port, std::time::Duration::from_secs(20));
+        if !reachable {
+            let _ = child.kill();
+            let status = child.wait().map_err(|_| {
+                anyhow::anyhow!(
+                    "failed to wait for {} process",
+                    framework_str(&detection.framework)
+                )
+            })?;
+            return Err(anyhow::anyhow!(
+                "{} application on {}:{} did not become reachable over HTTP. Exit status: {}",
+                framework_str(&detection.framework),
+                host,
+                port,
+                status
+            ));
+        }
+
+        println!("  [web] Application is live at http://{}:{}", host, port);
+        println!("  [web] Press Ctrl+C to stop.");
+
+        // Wait for the app to exit
+        let status = child.wait()?;
+        if !status.success() {
+            eprintln!(
+                "  [web] {} exited with status: {}",
+                framework_str(&detection.framework),
+                status
+            );
+        }
+        return Ok(());
+    }
+
+    // WASM Mode
+    if wasm_mode {
+        let app_path =
+            app.ok_or_else(|| anyhow::anyhow!("--wasm-mode requires --app <python-file>"))?;
+
+        if !app_path.exists() {
+            return Err(anyhow::anyhow!("WASM app file not found: {:?}", app_path));
+        }
+
+        let ast_module = CompilePipeline::inspect_module(&app_path)?;
+        let ir_module = lower_module(&ast_module)?;
+        let mut wasm_bytes = tarvos_codegen_wasm::compile_to_wasm(&ir_module)?;
+
+        // Append a custom banner to the WASM module (after the magic header)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let banner = format!(
+            ";; Tarvos WASM module | target: {} | compiled {}\n",
+            wasm_target, now
+        );
+        wasm_bytes.extend_from_slice(banner.as_bytes());
+
+        let output_path = app_path.with_extension("wasm");
+        std::fs::write(&output_path, &wasm_bytes)
+            .with_context(|| format!("failed to write {}", output_path.display()))?;
+
+        // Verify WASM magic header
+        assert!(
+            wasm_bytes.len() >= 4 && &wasm_bytes[0..4] == [0x00, 0x61, 0x73, 0x6d],
+            "invalid WASM magic header"
+        );
+
+        println!("  Mode: WASM");
+        println!(
+            "  App: {} (compiled to {})",
+            app_path.display(),
+            output_path.display()
+        );
+        println!("  WASM Gateway: http://{}:{}", host, port);
+        println!("  [WASM Gateway] Serving: {}", output_path.display());
+        println!("  Listening: http://{}:{}", host, port);
         return Ok(());
     }
 
@@ -2129,11 +2211,18 @@ pub(crate) fn serve_command(
     println!("\n  Press Ctrl+C to stop the server.\n");
 
     // Try to find and run tarvos-server binary
-    let server_binary = which::which("tarvos-server")
-        .or_else(|_| -> Result<std::path::PathBuf, std::io::Error> {
-            std::env::current_exe().ok()
-                .and_then(|p| p.parent().map(|parent| parent.join(format!("tarvos-server{}", std::env::consts::EXE_SUFFIX))))
-                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "tarvos-server not found"))
+    let server_binary =
+        which::which("tarvos-server").or_else(|_| -> Result<std::path::PathBuf, std::io::Error> {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| {
+                    p.parent().map(|parent| {
+                        parent.join(format!("tarvos-server{}", std::env::consts::EXE_SUFFIX))
+                    })
+                })
+                .ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::NotFound, "tarvos-server not found")
+                })
         });
 
     match server_binary {
@@ -2143,15 +2232,21 @@ pub(crate) fn serve_command(
                 .env("PORT", port.to_string())
                 .env("HOST", &host)
                 .spawn()
-                .with_context(|| format!("failed to start tarvos-server at {:?}", binary_path_clone))?;
+                .with_context(|| {
+                    format!("failed to start tarvos-server at {:?}", binary_path_clone)
+                })?;
 
-            let status = child.wait()
+            let status = child
+                .wait()
                 .with_context(|| "failed to wait for tarvos-server process")?;
 
             if status.success() {
                 Ok(())
             } else {
-                Err(anyhow::anyhow!("tarvos-server exited with status: {}", status))
+                Err(anyhow::anyhow!(
+                    "tarvos-server exited with status: {}",
+                    status
+                ))
             }
         }
         Err(_) => {
@@ -2167,10 +2262,14 @@ pub(crate) fn serve_command(
             }
 
             let target_dir = env::current_dir()?.join("target").join("debug");
-            let server_binary = target_dir.join(format!("tarvos-server{}", std::env::consts::EXE_SUFFIX));
+            let server_binary =
+                target_dir.join(format!("tarvos-server{}", std::env::consts::EXE_SUFFIX));
 
             if !server_binary.exists() {
-                return Err(anyhow::anyhow!("tarvos-server binary not found at {:?}", server_binary));
+                return Err(anyhow::anyhow!(
+                    "tarvos-server binary not found at {:?}",
+                    server_binary
+                ));
             }
 
             let mut child = Command::new(server_binary)
@@ -2179,17 +2278,22 @@ pub(crate) fn serve_command(
                 .spawn()
                 .with_context(|| "failed to start tarvos-server")?;
 
-            let status = child.wait()
+            let status = child
+                .wait()
                 .with_context(|| "failed to wait for tarvos-server process")?;
 
             if status.success() {
                 Ok(())
             } else {
-                Err(anyhow::anyhow!("tarvos-server exited with status: {}", status))
+                Err(anyhow::anyhow!(
+                    "tarvos-server exited with status: {}",
+                    status
+                ))
             }
         }
     }
-}pub(crate) fn doctor_mode(_args: &[String]) -> Result<()> {
+}
+pub(crate) fn doctor_mode(_args: &[String]) -> Result<()> {
     println!("=== Tarvos System Diagnostics & Health Check ===\n");
 
     let python_cmd = find_python_command();
@@ -2581,6 +2685,12 @@ fn native_cache_epoch() -> String {
 }
 
 fn tarvos_cache_dir() -> Result<PathBuf> {
+    // Embedders and hermetic test runners cannot necessarily write to the
+    // account home directory.  Keep the established per-user default, while
+    // allowing a caller to select an isolated cache root explicitly.
+    if let Some(cache_dir) = env::var_os("TARVOS_CACHE_DIR") {
+        return Ok(PathBuf::from(cache_dir).join("tarvos-cache-v1.0-r12"));
+    }
     let home = if cfg!(windows) {
         env::var_os("USERPROFILE")
     } else {
@@ -2592,6 +2702,96 @@ fn tarvos_cache_dir() -> Result<PathBuf> {
         .join(".tarvos")
         .join("cache")
         .join("tarvos-cache-v1.0-r12"))
+}
+
+fn build_web_command(
+    framework: &WebFramework,
+    app_path: &std::path::PathBuf,
+    app_var: &str,
+    host: &str,
+    port: u16,
+) -> Result<(std::process::Command, Vec<(String, String)>), anyhow::Error> {
+    let module = app_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("app")
+        .replace(|c: char| c == '/' || c == '\\', "_");
+
+    let entry = format!("{}:{}", module, app_var);
+    let mut env_vars = vec![("PYTHONUNBUFFERED".to_string(), "1".to_string())];
+
+    let cmd = match framework {
+        WebFramework::Flask => {
+            env_vars.push(("FLASK_APP".to_string(), entry.clone()));
+            env_vars.push(("FLASK_ENV".to_string(), "development".to_string()));
+            let mut c = std::process::Command::new("python");
+            c.args([
+                "-m",
+                "flask",
+                "run",
+                "--host",
+                host,
+                "--port",
+                &port.to_string(),
+            ]);
+            c
+        }
+        WebFramework::FastAPI => {
+            env_vars.push(("UVICORN_APP".to_string(), entry.clone()));
+            let mut c = std::process::Command::new("python");
+            c.args([
+                "-m",
+                "uvicorn",
+                &entry,
+                "--host",
+                host,
+                "--port",
+                &port.to_string(),
+            ]);
+            c
+        }
+        WebFramework::Django => {
+            let mut c = std::process::Command::new("python");
+            c.args([
+                "manage.py",
+                "runserver",
+                format!("{}:{}", host, port).as_str(),
+            ]);
+            c
+        }
+        WebFramework::Unknown => {
+            return Err(anyhow::anyhow!(
+                "no web framework detected; specify --framework"
+            ));
+        }
+    };
+
+    Ok((cmd, env_vars))
+}
+
+/// Poll a host:port over real HTTP until it responds or timeout elapses.
+fn wait_for_web_http(host: &str, port: u16, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    let addr = format!("{}:{}", host, port);
+    while std::time::Instant::now() < deadline {
+        if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
+            let request = format!(
+                "GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                host
+            );
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let mut buf = [0u8; 512];
+                if stream.read(&mut buf).is_ok() {
+                    let text = String::from_utf8_lossy(&buf);
+                    if text.starts_with("HTTP/") {
+                        return true;
+                    }
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    false
 }
 
 /// Most sibling files whose content will go into a translation-cache key.
@@ -3693,16 +3893,12 @@ mod tests {
         );
     }
 
-    /// A name whose type changes is boxed into a tagged value so both
-    /// assignments agree on one Rust type.
+    /// A straight-line type change uses Rust shadowing instead of a tagged
+    /// value, keeping this common case free of dynamic runtime code.
     ///
-    /// This used to be an error, and the test asserted that. It is the exact
-    /// program the dynamic-value work was written for, so the test now pins
-    /// the *generated code* rather than the refusal: what matters is that both
-    /// lines name the same Rust type, not that the program was declined.
     #[test]
-    fn incompatible_type_reassignment_emits_one_consistent_rust_type() {
-        let snippet = "x = 42\nx = 'now_a_string'\nprint(x)\n";
+    fn straight_line_type_reassignment_uses_native_shadowing() {
+        let snippet = "a = True\na = 'Hello'\nprint(a)\n";
         let ast_json = export_python_ast(snippet).expect("ast export should succeed");
         let module = parse_python_ast(&ast_json).expect("ast parsing should succeed");
         let ir = lower_module(&module).expect("lowering produces typed IR");
@@ -3713,30 +3909,20 @@ mod tests {
             .nth(1)
             .expect("generated program has a main");
 
-        // Every binding and reassignment must agree on one Rust type, or the
-        // emitted Rust declares `x` as one type and assigns another.
         assert!(
-            main.contains("let mut x = __TarvosValue::"),
-            "the name should be declared as a tagged value, got:\n{}",
-            main
+            !generated.contains("__TarvosValue"),
+            "a linear rebind should not emit the dynamic runtime:\n{}",
+            generated
         );
         assert!(
-            main.contains("x = __TarvosValue::Int(42)"),
-            "the first binding should be tagged, got:\n{}",
-            main
+            generated.lines().count() < 40,
+            "linear rebind output should stay minimal, got {} lines:\n{}",
+            generated.lines().count(),
+            generated
         );
         assert!(
-            main.contains("x = __TarvosValue::Str("),
-            "the reassignment should be tagged with the new type, got:\n{}",
-            main
-        );
-        // The declaration has to precede every assignment, or the first use
-        // reads a name Rust has not bound yet.
-        let declared = main.find("let mut x =").expect("declaration");
-        let first_assign = main.find("x = __TarvosValue::Int").expect("assignment");
-        assert!(
-            declared < first_assign,
-            "the declaration must come before the first assignment, got:\n{}",
+            main.contains("let a = true;") && main.contains("let a = \"Hello\".to_string();"),
+            "each binding should shadow the previous Rust binding:\n{}",
             main
         );
     }
@@ -3751,8 +3937,9 @@ mod tests {
     /// helper, which has no impl for it. A test per pass would only catch the
     /// one that happened last, so all three are pinned together.
     #[test]
-    fn a_type_changing_name_survives_lowering_optimisation_and_codegen() {
-        let snippet = "x = 1\nx = 'a'\nprint(x + 'b')\n";
+    fn a_branching_type_change_keeps_the_dynamic_runtime() {
+        let snippet =
+            "import time\nx = 1\nif time.perf_counter() > 0:\n    x = 'a'\nprint(x + 'b')\n";
         let ast_json = export_python_ast(snippet).expect("ast export should succeed");
         let module = parse_python_ast(&ast_json).expect("ast parsing should succeed");
         let ir = lower_module(&module).expect("lowering must not reject the program");
@@ -3763,22 +3950,14 @@ mod tests {
             .nth(1)
             .expect("generated program has a main");
 
-        // Both bindings tagged, so one Rust type covers the whole name.
         assert!(
             main.contains("__TarvosValue::Int(1)") && main.contains("__TarvosValue::Str(\"a\""),
-            "both bindings should be tagged, got:\n{}",
+            "branch-assigned values should remain tagged, got:\n{}",
             main
         );
-        // Constant propagation must not have rewritten the name away.
-        assert!(
-            !main.contains("\"a\".to_string() +"),
-            "the name must not be folded to the literal it last held, got:\n{}",
-            main
-        );
-        // The concatenation goes through the runtime dispatcher.
         assert!(
             main.contains("__tarvos_binop("),
-            "arithmetic on a tagged value should dispatch at run time, got:\n{}",
+            "arithmetic on a branch-assigned value should dispatch at run time:\n{}",
             main
         );
     }

@@ -14,7 +14,8 @@ use tarvos_ir::{FormatPart, Module, Stmt, UnaryOp, Value};
 pub fn compile_to_cloud_rust(module: &Module) -> Result<String> {
     let mut rust_parts: Vec<String> = Vec::new();
 
-    rust_parts.push(r#"#![allow(dead_code, unused_variables)]
+    rust_parts.push(
+        r#"#![allow(dead_code, unused_variables)]
 
 use lambda_runtime::{run, service_fn, Error};
 use serde_json::{json, Value};
@@ -103,7 +104,9 @@ fn __tarvos_set_var(name: &str, value: __TarvosValue) {
     }
 }
 
-"#.to_string());
+"#
+        .to_string(),
+    );
 
     for (i, stmt) in module.statements.iter().enumerate() {
         let func_name = format!("__tarvos_stmt_{}", i);
@@ -114,7 +117,8 @@ fn __tarvos_set_var(name: &str, value: __TarvosValue) {
         ));
     }
 
-    rust_parts.push(r#"struct Handler {}
+    rust_parts.push(
+        r#"struct Handler {}
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
@@ -123,16 +127,16 @@ async fn main() -> Result<(), Error> {
 
 async fn handler(event: Value) -> Result<Value, Error> {
     let _ = event;
-    "#.to_string());
+    "#
+        .to_string(),
+    );
 
     for i in 0..module.statements.len() {
-        rust_parts.push(format!(
-            "    let _ = __tarvos_stmt_{}();\n",
-            i
-        ));
+        rust_parts.push(format!("    let _ = __tarvos_stmt_{}();\n", i));
     }
 
-    rust_parts.push(r#"
+    rust_parts.push(
+        r#"
 
     Ok(json!({
         "statusCode": 200,
@@ -140,7 +144,9 @@ async fn handler(event: Value) -> Result<Value, Error> {
     }))
 }
 
-"#.to_string());
+"#
+        .to_string(),
+    );
 
     Ok(rust_parts.join("\n"))
 }
@@ -196,7 +202,12 @@ fn stmt_to_cloud_rust(stmt: &Stmt, indent: usize) -> Result<String> {
                 pad
             ))
         }
-        Stmt::For { target, iter, iter_type: _, body } => {
+        Stmt::For {
+            target,
+            iter,
+            iter_type: _,
+            body,
+        } => {
             let iter_expr = value_to_cloud_rust(iter)?;
             let body_stmts: Vec<String> = body
                 .iter()
@@ -214,14 +225,22 @@ fn stmt_to_cloud_rust(stmt: &Stmt, indent: usize) -> Result<String> {
                 pad
             ))
         }
-        Stmt::Function { name, params: _, return_type: _, body } => {
+        Stmt::Function {
+            name,
+            params: _,
+            return_type: _,
+            body,
+        } => {
             let body_stmts: Vec<String> = body
                 .iter()
                 .map(|s| stmt_to_cloud_rust(s, indent + 1))
                 .collect::<Result<Vec<_>>>()?;
             Ok(format!(
                 "{}fn {}() -> __TarvosValue {{\n{}\n{}return __TarvosValue::None;}}",
-                pad, name, body_stmts.join("\n"), pad
+                pad,
+                name,
+                body_stmts.join("\n"),
+                pad
             ))
         }
         Stmt::Return(value) => {
@@ -236,7 +255,10 @@ fn stmt_to_cloud_rust(stmt: &Stmt, indent: usize) -> Result<String> {
         Stmt::Continue => Ok(format!("{}continue;", pad)),
         Stmt::Expr(value) => {
             let val_expr = value_to_cloud_rust(value)?;
-            Ok(format!("{}let _ = {};\n{}return __TarvosValue::None;", pad, val_expr, pad))
+            Ok(format!(
+                "{}let _ = {};\n{}return __TarvosValue::None;",
+                pad, val_expr, pad
+            ))
         }
         Stmt::ListAppend { target, value } => {
             let val_expr = value_to_cloud_rust(value)?;
@@ -246,7 +268,7 @@ fn stmt_to_cloud_rust(stmt: &Stmt, indent: usize) -> Result<String> {
             ))
         }
         Stmt::Pass => Ok(format!("{}// pass", pad)),
-    _ => todo!(),
+        _ => todo!(),
     }
 }
 
@@ -259,7 +281,12 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
         Value::Bool(b) => Ok(format!("__TarvosValue::Bool({})", b)),
         Value::None => Ok("__TarvosValue::None".to_string()),
         Value::Name(n) => Ok(format!("__tarvos_get_var(\"{}\")", n)),
-        Value::Binary { left, op, right, ty: _ } => {
+        Value::Binary {
+            left,
+            op,
+            right,
+            ty: _,
+        } => {
             let left_expr = value_to_cloud_rust(left)?;
             let right_expr = value_to_cloud_rust(right)?;
             let op_str = op.symbol();
@@ -277,7 +304,11 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
             };
             Ok(format!("__tarvos_unary({:?}, &{})", op_str, operand_expr))
         }
-        Value::Call { function, args, return_type: _ } => {
+        Value::Call {
+            function,
+            args,
+            return_type: _,
+        } => {
             let arg_exprs: Vec<String> = args
                 .iter()
                 .map(|a| value_to_cloud_rust(a))
@@ -288,7 +319,10 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
                 arg_exprs.join(", ")
             ))
         }
-        Value::List { elements, element_type: _ } => {
+        Value::List {
+            elements,
+            element_type: _,
+        } => {
             let elem_exprs: Vec<String> = elements
                 .iter()
                 .map(|e| value_to_cloud_rust(e))
@@ -308,7 +342,12 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
                 elem_exprs.join(", ")
             ))
         }
-        Value::Dict { keys, values, key_type: _, value_type: _ } => {
+        Value::Dict {
+            keys,
+            values,
+            key_type: _,
+            value_type: _,
+        } => {
             let kv_pairs: Vec<String> = keys
                 .iter()
                 .zip(values.iter())
@@ -323,7 +362,12 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
                 kv_pairs.join(", ")
             ))
         }
-        Value::Index { container, index, element_type: _, container_type: _ } => {
+        Value::Index {
+            container,
+            index,
+            element_type: _,
+            container_type: _,
+        } => {
             let container_expr = value_to_cloud_rust(container)?;
             let index_expr = value_to_cloud_rust(index)?;
             Ok(format!(
@@ -331,10 +375,19 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
                 container_expr, index_expr
             ))
         }
-        Value::Slice { container: _, lower: _, upper: _, step: _, container_type: _ } => {
-            Ok("__tarvos_slice()".to_string())
-        }
-        Value::MethodCall { object, method, args, return_type: _ } => {
+        Value::Slice {
+            container: _,
+            lower: _,
+            upper: _,
+            step: _,
+            container_type: _,
+        } => Ok("__tarvos_slice()".to_string()),
+        Value::MethodCall {
+            object,
+            method,
+            args,
+            return_type: _,
+        } => {
             let object_expr = value_to_cloud_rust(object)?;
             let arg_exprs: Vec<String> = args
                 .iter()
@@ -352,21 +405,24 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
                 .iter()
                 .map(|part| match part {
                     FormatPart::Literal(s) => Ok(format!("{:?}.to_string()", s)),
-                    FormatPart::Value { value, format_spec: _, conversion: _ } => {
+                    FormatPart::Value {
+                        value,
+                        format_spec: _,
+                        conversion: _,
+                    } => {
                         let val_expr = value_to_cloud_rust(value)?;
                         Ok(format!("__tarvos_display(&{})", val_expr))
                     }
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(format!(
-                "format!(\"\", {})",
-                parts_str.join(" + ")
-            ))
+            Ok(format!("format!(\"\", {})", parts_str.join(" + ")))
         }
         Value::Int128(_) => Ok("__TarvosValue::Int(0)".to_string()),
-        Value::Field { object: _, field: _, ty: _ } => {
-            Ok("__tarvos_field_access()".to_string())
-        }
+        Value::Field {
+            object: _,
+            field: _,
+            ty: _,
+        } => Ok("__tarvos_field_access()".to_string()),
         _ => Ok("__TarvosValue::None".to_string()),
     }
 }

@@ -1,0 +1,16 @@
+[package]
+name = "tarvos-ctfe"
+version = "1.3.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+tarvos-ir = { path = "../tarvos-ir" }
+tarvos-types = { path = "../tarvos-types" }
+tarvos-ast = { path = "../tarvos-ast" }
+tarvos-analysis = { path = "../tarvos-analysis" }
+tarvos-optimizer = { path = "../tarvos-optimizer" }
+
+[features]
+default = []
+simd = []
