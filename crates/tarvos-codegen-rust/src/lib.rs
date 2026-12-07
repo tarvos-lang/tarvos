@@ -1488,7 +1488,7 @@ fn json_parse_object(chars: &Vec<char>, pos: &mut usize) -> tarvos_val::TarvosVa
             *pos += 1;
             break;
         }
-        panic!("ValueError: Expected ',' or '}' in JSON object");
+        panic!("{}", "ValueError: Expected ',' or '}' in JSON object");
     }
     tarvos_val::TarvosVal::Dict(std::rc::Rc::new(std::cell::RefCell::new(map)))
 }
@@ -2215,10 +2215,10 @@ impl RustCodegen {
             out.push_str(STATISTICS_RUNTIME);
         }
         // Emitted only when the program can actually raise or catch: a `try`
-        // statement, a `raise`, or a call to a fallible runtime helper.
-        // The statistics runtime reports failure through `Result`, so it needs
-        // the error types even when the program has no `try` at all.
-        if uses_statistics
+        // statement, a `raise`, or a call to a fallible runtime helper. The
+        // dynamic and statistics runtimes also contain fallible helpers.
+        if needs_dynamic_runtime
+            || uses_statistics
             || runtime_calls.contains("__tarvos_scope_get")
             || runtime_calls.iter().any(|name| {
                 name.starts_with("__tarvos_error_")
@@ -7658,6 +7658,7 @@ mod tests {
             code.contains("__TarvosValue::List(std::rc::Rc::new"),
             "{code}"
         );
+        assert!(code.contains("pub struct __TarvosError"), "{code}");
         assert!(!code.contains("items.sort();"), "{code}");
     }
 
@@ -8051,6 +8052,22 @@ mod blocker_regression_tests {
         };
         let code = RustCodegen::generate(&module).expect("generate JSON serializer runtime");
         assert!(code.contains("mod tarvos_val"));
+    }
+
+    #[test]
+    fn json_runtime_brace_error_message_compiles_in_edition_2021() {
+        let module = Module {
+            statements: vec![Stmt::Expr(Value::Call {
+                function: "tarvos_json_loads_runtime".to_string(),
+                args: vec![Value::String("{}".to_string())],
+                return_type: Type::Dynamic,
+            })],
+        };
+        let code = RustCodegen::generate(&module).expect("generate JSON parser runtime");
+        assert!(
+            code.contains(r#"panic!("{}", "ValueError: Expected ',' or '}' in JSON object")"#),
+            "{code}"
+        );
     }
 
     #[test]
