@@ -3,7 +3,7 @@ pub fn embedded_runtime_source() -> String {
     const ENVIRONMENT_EXPORT: &str =
         "#[allow(unused_imports)]\npub use self::environment::Environment;";
     const EMBEDDER_DECLARATION: &str = "mod embed;\npub use self::embed::embedded_runtime_source;";
-    let source = include_str!("lib.rs");
+    let source = include_str!("lib.rs").replace("\r\n", "\n");
     assert!(
         source.contains(ENVIRONMENT_MODULE),
         "tarvos-val embedded environment declaration changed"
