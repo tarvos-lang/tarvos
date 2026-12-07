@@ -1,3 +1,48 @@
+# Tarvos 2.4.0
+
+## Highlights
+
+- **Dynamic Python rebinding compiles natively.** Names that change type use
+  tagged values while stable bindings keep native Rust representations.
+- Broader native standard-library support covers JSON, statistics,
+  collections, and OS path operations.
+- Build manifests and artifact validation make generated executables and
+  runtime requirements inspectable.
+- Plugin, language-registry, universal-IR, and migration-planning components
+  establish experimental extensibility foundations; they are not production
+  multi-language compiler support.
+- Windows release artifacts are built with GNU/MinGW, not MSVC.
+
+## Breaking Changes
+
+No intentional breaking changes are documented. Tarvos still supports a
+defined Python subset; check the compatibility guide before relying on a
+construct.
+
+## Fixed
+
+- Native list/dict deletion handles dynamic rebinding and reports missing
+  names, keys, and invalid indexes as catchable Python-compatible exceptions.
+
+## Validation
+
+- GNU release build reports `tarvos 2.4.0`.
+- Full native compatibility gate: 55 passed, 0 failed.
+- GNU workspace suite: all test binaries passed, including a second 55-test
+  compatibility run.
+- Fresh benchmark output parity passed for CPython, Tarvos, and Rust. On the
+  documented workload, medians were 1,321.9 ms, 10.5 ms, and 22.7 ms.
+- Optional Nuitka did not produce an executable and Codon is not installed;
+  neither is included in the published comparison table.
+
+## Installation
+
+After publication, install the v2.4.0 binary using the Windows PowerShell
+installer or the Linux/macOS command in the README. Source builds require the
+pinned Rust toolchain.
+
+https://github.com/repo-tech/tarvos/compare/v2.3.0...v2.4.0
+
 # Tarvos 1.3.1
 
 ## Summary

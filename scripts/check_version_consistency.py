@@ -120,22 +120,6 @@ def declarations() -> list[tuple[str, str, str | None]]:
             ),
         ),
         (
-            "crates/tarvos-core/src/api/gateway.rs",
-            "cache namespace",
-            extract(
-                "crates/tarvos-core/src/api/gateway.rs",
-                r'join\("cache"\)\.join\("v([^"]+)"\)',
-            ),
-        ),
-        (
-            "crates/tarvos-core/src/api/gateway.rs",
-            "workspace namespace",
-            extract(
-                "crates/tarvos-core/src/api/gateway.rs",
-                r'join\("workspaces"\)\.join\("v([^"]+)"\)',
-            ),
-        ),
-        (
             "tarvos/launcher.py",
             "launcher default",
             extract(

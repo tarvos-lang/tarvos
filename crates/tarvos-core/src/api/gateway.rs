@@ -94,7 +94,7 @@ async fn health() -> impl IntoResponse {
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/json")],
-        r#"{"status":"operational","version":"1.3.1"}"#,
+        r#"{"status":"operational","version":"2.4.0"}"#,
     )
 }
 

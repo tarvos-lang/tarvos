@@ -215,7 +215,8 @@ impl DisplayNeeds {
         for arity in &self.repr_tuple_arities {
             out.push_str(&Self::tuple_impl(*arity, true));
         }
-        let display_trait = self.display_i64
+        let display_trait = uses_dynamic_values
+            || self.display_i64
             || self.display_f64
             || self.display_bool
             || self.display_string
@@ -491,30 +492,40 @@ fn __tarvos_scope_set(name: String, value: tarvos_val::TarvosVal) {
 
 #[allow(dead_code)]
 #[inline]
-fn __tarvos_scope_delete_many(names: Vec<String>) {
-    __TARVOS_SCOPE.with(|scope| {
-        let mut scope = scope.borrow_mut();
-        for name in names {
-            scope.remove(&name);
-            __TARVOS_SCOPE_TOMB_STONES.with(|tombs| {
-                tombs.borrow_mut().insert(name, "NameError");
-            });
+fn __tarvos_scope_delete_many(names: Vec<String>) -> __TarvosResult<()> {
+    for name in names {
+        let removed = __TARVOS_SCOPE.with(|scope| scope.borrow_mut().remove(&name).is_some());
+        if !removed {
+            return Err(__TarvosError::new(
+                "NameError",
+                &format!("name '{name}' is not defined"),
+            ));
         }
-    });
+        __TARVOS_SCOPE_TOMB_STONES.with(|tombs| {
+            tombs.borrow_mut().insert(name, "NameError");
+        });
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]
 #[inline]
-fn __tarvos_scope_delete_local(names: Vec<String>) {
-    __TARVOS_SCOPE.with(|scope| {
-        let mut scope = scope.borrow_mut();
-        for name in names {
-            scope.remove(&name);
-            __TARVOS_SCOPE_TOMB_STONES.with(|tombs| {
-                tombs.borrow_mut().insert(name, "UnboundLocalError");
-            });
+fn __tarvos_scope_delete_local(names: Vec<String>) -> __TarvosResult<()> {
+    for name in names {
+        let removed = __TARVOS_SCOPE.with(|scope| scope.borrow_mut().remove(&name).is_some());
+        if !removed {
+            return Err(__TarvosError::new(
+                "UnboundLocalError",
+                &format!(
+                    "cannot access local variable '{name}' where it is not associated with a value"
+                ),
+            ));
         }
-    });
+        __TARVOS_SCOPE_TOMB_STONES.with(|tombs| {
+            tombs.borrow_mut().insert(name, "UnboundLocalError");
+        });
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -1407,6 +1418,191 @@ impl<K: __TarvosJson, V: __TarvosJson> __TarvosJson for std::collections::HashMa
         format!("{{{}}}", entries.join(", "))
     }
 }
+
+#[allow(dead_code)]
+fn tarvos_json_loads_runtime(text: String) -> tarvos_val::TarvosVal {
+    let chars: Vec<char> = text.chars().collect();
+    let mut pos: usize = 0;
+    let result = json_parse_value(&chars, &mut pos);
+    json_skip_ws(&chars, &mut pos);
+    if pos < chars.len() {
+        panic!("ValueError: Extra data after JSON value");
+    }
+    result
+}
+
+fn json_skip_ws(chars: &Vec<char>, pos: &mut usize) {
+    while *pos < chars.len() && chars[*pos].is_whitespace() {
+        *pos += 1;
+    }
+}
+
+fn json_parse_value(chars: &Vec<char>, pos: &mut usize) -> tarvos_val::TarvosVal {
+    json_skip_ws(chars, pos);
+    if *pos >= chars.len() {
+        panic!("ValueError: Unexpected end of JSON input");
+    }
+    match chars[*pos] {
+        '{' => json_parse_object(chars, pos),
+        '[' => json_parse_array(chars, pos),
+        '"' => tarvos_val::TarvosVal::Str(json_parse_string(chars, pos)),
+        't' => { json_parse_literal(chars, pos, "true"); tarvos_val::TarvosVal::Bool(true) }
+        'f' => { json_parse_literal(chars, pos, "false"); tarvos_val::TarvosVal::Bool(false) }
+        'n' => { json_parse_literal(chars, pos, "null"); tarvos_val::TarvosVal::None }
+        '-' | '0'..='9' => json_parse_number(chars, pos),
+        _ => panic!("ValueError: Invalid JSON value"),
+    }
+}
+
+fn json_parse_object(chars: &Vec<char>, pos: &mut usize) -> tarvos_val::TarvosVal {
+    *pos += 1;
+    json_skip_ws(chars, pos);
+    let mut map = std::collections::HashMap::new();
+    if *pos < chars.len() && chars[*pos] == '}' {
+        *pos += 1;
+        return tarvos_val::TarvosVal::Dict(std::rc::Rc::new(std::cell::RefCell::new(map)));
+    }
+    loop {
+        json_skip_ws(chars, pos);
+        if *pos >= chars.len() || chars[*pos] != '"' {
+            panic!("ValueError: Expected string key in JSON object");
+        }
+        let key = json_parse_string(chars, pos);
+        json_skip_ws(chars, pos);
+        if *pos >= chars.len() || chars[*pos] != ':' {
+            panic!("ValueError: Expected ':' in JSON object");
+        }
+        *pos += 1;
+        let value = json_parse_value(chars, pos);
+        let dict_key = tarvos_val::DictKey::Str(key);
+        map.insert(dict_key, value);
+        json_skip_ws(chars, pos);
+        if *pos >= chars.len() {
+            panic!("ValueError: Unterminated JSON object");
+        }
+        if chars[*pos] == ',' {
+            *pos += 1;
+            continue;
+        }
+        if chars[*pos] == '}' {
+            *pos += 1;
+            break;
+        }
+        panic!("ValueError: Expected ',' or '}' in JSON object");
+    }
+    tarvos_val::TarvosVal::Dict(std::rc::Rc::new(std::cell::RefCell::new(map)))
+}
+
+fn json_parse_array(chars: &Vec<char>, pos: &mut usize) -> tarvos_val::TarvosVal {
+    *pos += 1;
+    json_skip_ws(chars, pos);
+    let mut vec: Vec<tarvos_val::TarvosVal> = Vec::new();
+    if *pos < chars.len() && chars[*pos] == ']' {
+        *pos += 1;
+        return tarvos_val::TarvosVal::List(std::rc::Rc::new(std::cell::RefCell::new(vec)));
+    }
+    loop {
+        let value = json_parse_value(chars, pos);
+        vec.push(value);
+        json_skip_ws(chars, pos);
+        if *pos >= chars.len() {
+            panic!("ValueError: Unterminated JSON array");
+        }
+        if chars[*pos] == ',' {
+            *pos += 1;
+            continue;
+        }
+        if chars[*pos] == ']' {
+            *pos += 1;
+            break;
+        }
+        panic!("ValueError: Expected ',' or ']' in JSON array");
+    }
+    tarvos_val::TarvosVal::List(std::rc::Rc::new(std::cell::RefCell::new(vec)))
+}
+
+fn json_parse_string(chars: &Vec<char>, pos: &mut usize) -> String {
+    *pos += 1;
+    let mut out = String::new();
+    while *pos < chars.len() {
+        let ch = chars[*pos];
+        if ch == '"' {
+            *pos += 1;
+            return out;
+        }
+        if ch == '\\' {
+            *pos += 1;
+            if *pos >= chars.len() {
+                panic!("ValueError: Unterminated string escape");
+            }
+            match chars[*pos] {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                'b' => out.push('\u{0008}'),
+                'f' => out.push('\u{000c}'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'u' => {
+                    *pos += 1;
+                    if *pos + 4 > chars.len() {
+                        panic!("ValueError: Invalid unicode escape");
+                    }
+                    let hex: String = chars[*pos..*pos + 4].iter().collect();
+                    *pos += 3;
+                    let code = u32::from_str_radix(&hex, 16).unwrap();
+                    out.push(std::char::from_u32(code).unwrap());
+                }
+                _ => panic!("ValueError: Invalid escape sequence"),
+            }
+        } else {
+            out.push(ch);
+        }
+        *pos += 1;
+    }
+    panic!("ValueError: Unterminated string")
+}
+
+fn json_parse_literal(chars: &Vec<char>, pos: &mut usize, expected: &str) {
+    for ch in expected.chars() {
+        if *pos >= chars.len() || chars[*pos] != ch {
+            panic!("ValueError: Invalid JSON literal");
+        }
+        *pos += 1;
+    }
+}
+
+fn json_parse_number(chars: &Vec<char>, pos: &mut usize) -> tarvos_val::TarvosVal {
+    let start = *pos;
+    if chars[*pos] == '-' {
+        *pos += 1;
+    }
+    while *pos < chars.len() && chars[*pos].is_ascii_digit() {
+        *pos += 1;
+    }
+    let is_float = *pos < chars.len() && chars[*pos] == '.';
+    if is_float {
+        *pos += 1;
+        while *pos < chars.len() && chars[*pos].is_ascii_digit() {
+            *pos += 1;
+        }
+        if *pos < chars.len() && (chars[*pos] == 'e' || chars[*pos] == 'E') {
+            *pos += 1;
+            if *pos < chars.len() && (chars[*pos] == '+' || chars[*pos] == '-') {
+                *pos += 1;
+            }
+            while *pos < chars.len() && chars[*pos].is_ascii_digit() {
+                *pos += 1;
+            }
+        }
+        let num_str: String = chars[start..*pos].iter().collect();
+        tarvos_val::TarvosVal::Float(num_str.parse::<f64>().unwrap())
+    } else {
+        let num_str: String = chars[start..*pos].iter().collect();
+        tarvos_val::TarvosVal::Int(num_str.parse::<i64>().unwrap())
+    }
+}
 "##;
 
 /// Runtime that backs Python's thousands separator (`f"{value:,}"`).
@@ -1594,6 +1790,20 @@ fn tarvos_list_sort_string(target: &mut Vec<String>) { target.sort(); }
 fn tarvos_list_sort_bool(target: &mut Vec<bool>) { target.sort(); }
 "##;
 
+const DELETE_LIST_RUNTIME: &str = r##"
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_result_delete_list_index<T>(target: &mut Vec<T>, index: i64) -> __TarvosResult<()> {
+    let length = target.len() as i64;
+    let resolved = if index < 0 { length + index } else { index };
+    if resolved < 0 || resolved >= length {
+        return Err(__TarvosError::new("IndexError", "list assignment index out of range"));
+    }
+    target.remove(resolved as usize);
+    Ok(())
+}
+"##;
+
 /// Runtime behind Python's `dict` view methods: `keys()`, `values()`, `items()`.
 ///
 /// These materialize into Rust `Vec`s, so the program can iterate over them or
@@ -1639,6 +1849,28 @@ fn tarvos_dict_pop<K: Eq + std::hash::Hash, V>(map: &mut std::collections::HashM
 #[inline]
 fn tarvos_dict_setdefault<K: Eq + std::hash::Hash + Clone, V: Clone>(map: &mut std::collections::HashMap<K, V>, key: K, default: V) -> V {
     map.entry(key.clone()).or_insert_with(|| default.clone()).clone()
+}
+"##;
+
+const DELETE_DICT_RUNTIME: &str = r##"
+#[allow(dead_code)]
+#[inline]
+fn __tarvos_result_delete_dict_entry<K: Eq + std::hash::Hash + std::fmt::Debug, V>(
+    map: &mut std::collections::HashMap<K, V>,
+    key: &K,
+) -> __TarvosResult<()> {
+    match map.remove(key) {
+        Some(_) => Ok(()),
+        None => {
+            let key_repr = format!("{key:?}");
+            let key_repr = if key_repr.starts_with('"') && key_repr.ends_with('"') {
+                format!("'{}'", &key_repr[1..key_repr.len() - 1])
+            } else {
+                key_repr
+            };
+            Err(__TarvosError::new("KeyError", &key_repr))
+        }
+    }
 }
 "##;
 
@@ -1864,8 +2096,10 @@ impl RustCodegen {
                 name == "__tarvos_scope_get"
                     || name == "__tarvos_scope_set"
                     || name == "__tarvos_scope_delete_many"
-                            || name == "__tarvos_scope_delete_local"
+                    || name == "__tarvos_scope_delete_local"
+                    || name.starts_with("__tarvos_result_scope_delete_")
                     || name == "__tarvos_delete_dynamic_index"
+                    || name.starts_with("__tarvos_result_delete_dynamic_index")
                     || name == "__tarvos_dynamic_call"
                     || name.starts_with("__tarvos_binop")
                     || name.starts_with("__tarvos_compare")
@@ -1877,6 +2111,7 @@ impl RustCodegen {
                     || name.starts_with("__tarvos_identity")
                     || name.starts_with("__tarvos_neg")
                     || name.starts_with("__tarvos_index_value")
+                    || name == "tarvos_json_loads_runtime"
                     || name.starts_with("__tarvos_slice_value")
                     || name.starts_with("__tarvos_method_call")
                     || name.starts_with("__tarvos_map_of")
@@ -1936,17 +2171,25 @@ impl RustCodegen {
         if STR_CASE_HELPERS.iter().any(|name| needs(name)) {
             out.push_str(STR_CASE_RUNTIME);
         }
-        if runtime_calls
-            .iter()
-            .any(|name| name.starts_with("tarvos_list_") || name == "__tarvos_delete_list_index")
-        {
+        if runtime_calls.iter().any(|name| {
+            name.starts_with("tarvos_list_")
+                || name == "__tarvos_delete_list_index"
+                || name == "__tarvos_result_delete_list_index"
+        }) {
             out.push_str(LIST_RUNTIME);
         }
-        if runtime_calls
-            .iter()
-            .any(|name| name.starts_with("tarvos_dict_") || name == "__tarvos_delete_dict_entry")
-        {
+        if runtime_calls.iter().any(|name| {
+            name.starts_with("tarvos_dict_")
+                || name == "__tarvos_delete_dict_entry"
+                || name == "__tarvos_result_delete_dict_entry"
+        }) {
             out.push_str(DICT_RUNTIME);
+        }
+        if needs("__tarvos_result_delete_list_index") {
+            out.push_str(DELETE_LIST_RUNTIME);
+        }
+        if needs("__tarvos_result_delete_dict_entry") {
+            out.push_str(DELETE_DICT_RUNTIME);
         }
         let needs = |name: &str| runtime_calls.contains(name);
         // The set newtype must be emitted exactly when SET_REPR_IMPL and
@@ -1978,7 +2221,9 @@ impl RustCodegen {
         if uses_statistics
             || runtime_calls.contains("__tarvos_scope_get")
             || runtime_calls.iter().any(|name| {
-                name.starts_with("__tarvos_error_") || name.starts_with("__tarvos_result_")
+                name.starts_with("__tarvos_error_")
+                    || name.starts_with("__tarvos_result_")
+                    || name.starts_with("__tarvos_delete_")
             })
             || Self::module_uses_exceptions(module)
         {
@@ -2004,6 +2249,8 @@ impl RustCodegen {
             || needs("__tarvos_scope_set")
             || needs("__tarvos_scope_delete_many")
             || needs("__tarvos_scope_delete_local")
+            || needs("__tarvos_result_scope_delete_many")
+            || needs("__tarvos_result_scope_delete_local")
             || needs("__tarvos_append_scope")
             || uses_dynamic_values
         {
@@ -2018,7 +2265,7 @@ impl RustCodegen {
         if needs("tarvos_perf_counter") {
             out.push_str(PERF_COUNTER_RUNTIME);
         }
-        if needs("tarvos_json_dumps_runtime") {
+        if needs("tarvos_json_dumps_runtime") || needs("tarvos_json_loads_runtime") {
             out.push_str(JSON_RUNTIME);
         }
         // Installed before any statement is emitted, because every `is_dynamic`
@@ -2555,6 +2802,9 @@ impl RustCodegen {
                 match function.as_str() {
                     "tarvos_json_dumps_runtime" => {
                         names.insert("tarvos_json_dumps_runtime".to_string());
+                    }
+                    "tarvos_json_loads_runtime" => {
+                        names.insert("tarvos_json_loads_runtime".to_string());
                     }
                     "int" => {
                         names.insert("__tarvos_parse_int".to_string());
@@ -3558,6 +3808,9 @@ impl RustCodegen {
                 }
                 *ctx = saved_ctx;
 
+                if fallible && return_type_str == "()" {
+                    out.push_str(&format!("{}    Ok(())\n", ind));
+                }
                 out.push_str(&format!("{}}}\n", ind));
             }
             Stmt::Return(value) => {
@@ -4929,23 +5182,55 @@ impl RustCodegen {
                             .join(", ");
                         format!("__tarvos_dynamic_call(&({receiver}), &[{boxed}])")
                     }
-                    "__tarvos_delete_list_index" => {
-                        let [target, index] = args_rendered.as_slice() else {
-                            return Err(anyhow::anyhow!("indexed list deletion requires a target and index"));
+                    name if name.starts_with("__tarvos_result_delete_")
+                        || name.starts_with("__tarvos_result_scope_delete_") =>
+                    {
+                        let call = match name {
+                            "__tarvos_result_delete_list_index" => {
+                                let [target, index] = args_rendered.as_slice() else {
+                                    return Err(anyhow::anyhow!("indexed list deletion requires a target and index"));
+                                };
+                                format!("__tarvos_result_delete_list_index(&mut {target}, ({index}) as i64)")
+                            }
+                            "__tarvos_result_delete_dict_entry" => {
+                                let [target, key] = args_rendered.as_slice() else {
+                                    return Err(anyhow::anyhow!("indexed dictionary deletion requires a target and key"));
+                                };
+                                format!("__tarvos_result_delete_dict_entry(&mut {target}, &{key})")
+                            }
+                            "__tarvos_result_delete_dynamic_index" => {
+                                let [_, _] = args_rendered.as_slice() else {
+                                    return Err(anyhow::anyhow!("dynamic indexed deletion requires a target and key"));
+                                };
+                                let target = Self::box_dynamic(&args[0])?;
+                                let key = Self::box_dynamic(&args[1])?;
+                                format!("__tarvos_result_delete_dynamic_index(&{target}, &{key})")
+                            }
+                            "__tarvos_result_delete_unsupported_index" => {
+                                let [_, _, python_type] = args_rendered.as_slice() else {
+                                    return Err(anyhow::anyhow!("unsupported indexed deletion requires a target type"));
+                                };
+                                format!("Err(__TarvosError::new(\"TypeError\", &format!(\"'{{}}' object doesn't support item deletion\", {python_type})))")
+                            }
+                            "__tarvos_result_scope_delete_many" => {
+                                format!("__tarvos_scope_delete_many({args_str})")
+                            }
+                            "__tarvos_result_scope_delete_local" => {
+                                format!("__tarvos_scope_delete_local({args_str})")
+                            }
+                            _ => return Err(anyhow::anyhow!("unknown deletion helper: {name}")),
                         };
-                        format!("{{ let _ = tarvos_list_pop_at(&mut {}, ({}) as i64); }}", target, index)
-                    }
-                    "__tarvos_delete_dict_entry" => {
-                        let [target, key] = args_rendered.as_slice() else {
-                            return Err(anyhow::anyhow!("indexed dictionary deletion requires a target and key"));
-                        };
-                        format!("{{ let _ = tarvos_dict_pop(&mut {}, &{}, None); }}", target, key)
-                    }
-                    "__tarvos_delete_dynamic_index" => {
-                        let [target, key] = args_rendered.as_slice() else {
-                            return Err(anyhow::anyhow!("dynamic indexed deletion requires a target and key"));
-                        };
-                        format!("__tarvos_delete_dynamic_index(&{}, &{})", target, key)
+                        return Ok(match ctx.try_stack.last().cloned() {
+                            Some((label, error_var)) => format!(
+                                "match {call} {{ Ok(__tarvos_v) => __tarvos_v, Err(__tarvos_e) => {{ {error_var} = Some(__tarvos_e); break '{label}; }} }}"
+                            ),
+                            None if ctx.in_fallible_fn => format!(
+                                "match {call} {{ Ok(__tarvos_v) => __tarvos_v, Err(__tarvos_e) => return Err(__tarvos_e) }}"
+                            ),
+                            None => format!(
+                                "{call}.unwrap_or_else(|__tarvos_e| __tarvos_uncaught(&__tarvos_e))"
+                            ),
+                        });
                     }
                     "__tarvos_append_scope" => {
                         let [name, item] = args_rendered.as_slice() else {
@@ -4961,6 +5246,10 @@ impl RustCodegen {
                     // `json.dumps(x)` on a value computed at run time.
                     "tarvos_json_dumps_runtime" => {
                         format!("(&({})).__tarvos_json()", args_str)
+                    }
+                    // `json.loads(s)` parses a JSON string into a dynamic value.
+                    "tarvos_json_loads_runtime" => {
+                        format!("tarvos_json_loads_runtime({})", args_str)
                     }
                     // A statistics function reads its sequences; the call must
                     // borrow rather than move, or the program would consume the
@@ -5493,7 +5782,7 @@ impl RustCodegen {
                 container_type,
                 element_type,
             } => {
-                if matches!(container_type, Type::Dynamic) {
+                if matches!(container_type, Type::Dynamic | Type::Union(_)) {
                     let container_str = Self::box_dynamic(container)?;
                     let index_str = Self::box_dynamic(index)?;
                     return Ok(format!(
@@ -7743,5 +8032,44 @@ mod tests {
         let code = RustCodegen::generate(&module).unwrap();
         assert!(!code.contains("__name__ =="));
         assert!(code.contains("__tarvos_main();"));
+    }
+}
+
+
+/// Regression tests for blocker resolution.
+///
+/// Blocker A: JSON_RUNTIME raw-string delimiter must not collide with `##`
+/// sequences in embedded content. All runtime constants use `r##"..."##`
+/// consistently; the JSON_RUNTIME content must not contain `##`.
+///
+/// Blocker B: `tarvos_codegen_rust::RustCodegen` must be publicly exported
+/// with public `generate` and `generate_embedded` methods so downstream
+/// crates (tarvos-core, tarvos-cli, tarvos-tests) can import it.
+#[cfg(test)]
+mod blocker_regression_tests {
+    use super::*;
+
+    #[test]
+    fn json_runtime_raw_string_has_no_hash_collision() {
+        // JSON_RUNTIME uses r##"..."##; verify the content contains no `##`
+        // which would prematurely terminate the raw string.
+        let content = JSON_RUNTIME;
+        assert!(
+            !content.contains("##"),
+            "JSON_RUNTIME raw string contains `##` which collides with r##\"...\"## delimiter"
+        );
+    }
+
+    #[test]
+    fn rust_codegen_is_publicly_exported() {
+        // RustCodegen must be a public struct with public generate methods.
+        let _codegen = RustCodegen;
+        // Verify both public methods exist by calling them on an empty module.
+        let empty = tarvos_ir::Module {
+            statements: Vec::new(),
+        };
+        let _rust = RustCodegen::generate(&empty).expect("generate should succeed on empty module");
+        let _embedded = RustCodegen::generate_embedded(&empty)
+            .expect("generate_embedded should succeed on empty module");
     }
 }

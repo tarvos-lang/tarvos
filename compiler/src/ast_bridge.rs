@@ -59,6 +59,18 @@ pub enum Stmt {
     /// diagnostics stay aligned with the source; every later stage emits it as
     /// nothing.
     Pass,
+    /// `global x, y`
+    Global {
+        names: Vec<String>,
+    },
+    /// `nonlocal x, y`
+    Nonlocal {
+        names: Vec<String>,
+    },
+    /// `del x, obj.attr, d[key]`
+    Delete {
+        targets: Vec<Expr>,
+    },
     /// `try: ... except ...: ... else: ... finally: ...`
     Try {
         body: Vec<Stmt>,
@@ -278,18 +290,6 @@ impl AstBridge {
     fn bad_stmt(&mut self, stmt: &pyast::Stmt) -> Stmt {
         let kind = format!("{stmt:?}");
         match stmt {
-            pyast::Stmt::Global(_) => self.unsupported_stmt(
-                kind,
-                "`global` declarations are not supported natively; use --python-fallback",
-            ),
-            pyast::Stmt::Nonlocal(_) => self.unsupported_stmt(
-                kind,
-                "`nonlocal` declarations are not supported natively; use --python-fallback",
-            ),
-            pyast::Stmt::Delete(_) => self.unsupported_stmt(
-                kind,
-                "`del` statements are not supported natively; use --python-fallback",
-            ),
             pyast::Stmt::ClassDef(_) => self.unsupported_stmt(
                 kind,
                 "class definitions are not supported by the default Ruff front end; \
@@ -753,6 +753,19 @@ impl AstBridge {
                     value: self.expr(value),
                 },
                 None => self.bad_stmt(stmt),
+            },
+            pyast::Stmt::Global(node) => Stmt::Global {
+                names: node.names.iter().map(|name| name.to_string()).collect(),
+            },
+            pyast::Stmt::Nonlocal(node) => Stmt::Nonlocal {
+                names: node.names.iter().map(|name| name.to_string()).collect(),
+            },
+            pyast::Stmt::Delete(node) => Stmt::Delete {
+                targets: node
+                    .targets
+                    .iter()
+                    .map(|target| self.expr(target))
+                    .collect(),
             },
             pyast::Stmt::Expr(node) => Stmt::Expr(self.expr(&node.value)),
             pyast::Stmt::If(node) => {

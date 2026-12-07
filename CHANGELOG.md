@@ -4,6 +4,33 @@ All notable changes to Tarvos are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] - 2026-12-07
+
+This release combines expanded native Python support, artifact validation, and
+early extensibility foundations. Unsupported constructs continue to be
+reported rather than silently claimed as native.
+
+### Added
+
+- Native compilation for variables that are rebound across compatible Python
+  types, with tagged runtime values emitted only when needed.
+- Native standard-library support for JSON, statistics, collections, and OS
+  path operations, alongside expanded compatibility checks.
+- Artifact manifests and artifact validation so users can inspect what a build
+  produced and what it requires.
+- Experimental plugin, language-registry, universal-IR, and migration-planning
+  foundations; these are groundwork, not production-ready multi-language
+  support.
+- GNU/MinGW Windows release builds and reproducible, caveated benchmark
+  reporting.
+
+### Fixed
+
+- Native list and dictionary deletion now dispatch correctly after dynamic
+  rebinding, and missing keys, invalid indexes, and unbound names report
+  catchable Python-compatible exceptions.
+- Removed unsubstantiated general speedup claims from the project overview.
+
 ## [1.3.1] - 2026-10-10
 
 Version synchronization across the compiler and the `tarvos-engine` distribution

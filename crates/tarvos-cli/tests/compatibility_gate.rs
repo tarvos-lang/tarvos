@@ -98,7 +98,7 @@ fn assert_native_output(project: &Path, source: &str, expected: &[&str]) {
     }
 }
 
-fn assert_native_matches_python(project: &Path, source: &str) {
+fn assert_native_matches_python_output(project: &Path, source: &str) -> String {
     let input = write_program(project, source);
     let reference = Command::new("python")
         .arg(&input)
@@ -138,6 +138,56 @@ fn assert_native_matches_python(project: &Path, source: &str) {
         native_stderr.replace("\r\n", "\n"),
         reference_stderr.replace("\r\n", "\n"),
         "native stderr differs from Python"
+    );
+    native_stdout.replace("\r\n", "\n")
+}
+
+fn assert_native_matches_python(project: &Path, source: &str) {
+    let _ = assert_native_matches_python_output(project, source);
+}
+
+fn assert_native_exception_matches_python(project: &Path, source: &str, kind: &str) {
+    let input = write_program(project, source);
+    let reference = Command::new("python")
+        .arg(&input)
+        .current_dir(project)
+        .output()
+        .expect("run Python exception reference program");
+    let build = build_tarvos(project, &["build", "main.py", "--strict-native"]);
+    assert!(
+        build.status.success(),
+        "strict native build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let artifact = project.join(format!("main{}", artifact_suffix()));
+    let native = Command::new(&artifact)
+        .current_dir(project)
+        .output()
+        .expect("run exception-producing native executable");
+    let last_line = |stderr: &[u8]| {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .last()
+            .unwrap_or_default()
+            .trim_end_matches('\r')
+            .to_string()
+    };
+    let python_error = last_line(&reference.stderr);
+    let native_error = last_line(&native.stderr);
+    assert_eq!(
+        reference.status.code(),
+        native.status.code(),
+        "exception exit status differs:\nPython: {python_error}\nTarvos: {native_error}"
+    );
+    assert!(
+        python_error.starts_with(&format!("{kind}:")),
+        "Python reference did not raise {kind}:\n{python_error}"
+    );
+    assert_eq!(
+        native_error, python_error,
+        "native exception type/message differs:\nPython: {python_error:?}\nTarvos: {native_error:?}"
     );
 }
 
@@ -321,15 +371,21 @@ fn global_nonlocal_and_del_support_native_scope_updates() {
          outer()\n\
          y = 1\n\
          del y\n\
-         print('deleted')\n";
-    assert_native_matches_python(&project, source);
+         print('deleted')\n\
+         def delete_local():\n\
+         \x20   local_value = 4\n\
+         \x20   del local_value\n\
+         \x20   print('local deleted')\n\
+         delete_local()\n";
+    let output = assert_native_matches_python_output(&project, source);
+    println!("scope scenario: global/nonlocal assignment and deletion\n{output}");
     cleanup(project);
 }
 
 #[test]
 fn global_assignment_and_local_shadowing_are_executable_and_isolated() {
     let project = temporary_project("global-and-shadow");
-    assert_native_matches_python(
+    let output = assert_native_matches_python_output(
         &project,
         "x = 10\n\
          def update():\n\
@@ -344,13 +400,14 @@ fn global_assignment_and_local_shadowing_are_executable_and_isolated() {
          shadow()\n\
          print(x)\n",
     );
+    println!("scope scenario: global assignment and shadowing\n{output}");
     cleanup(project);
 }
 
 #[test]
 fn nested_function_calls_and_returned_closure_are_executable() {
     let project = temporary_project("nested-calls-and-closure");
-    assert_native_matches_python(
+    let output = assert_native_matches_python_output(
         &project,
         "def outer():\n\
          \x20   def inner():\n\
@@ -360,28 +417,119 @@ fn nested_function_calls_and_returned_closure_are_executable() {
          print(outer()())\n\
          print(closure())\n",
     );
+    println!("scope scenario: nested calls and returned closure\n{output}");
     cleanup(project);
 }
 
 #[test]
 fn indexed_list_and_dictionary_deletion_runs_natively() {
     let project = temporary_project("indexed-deletion");
-    assert_native_matches_python(
+    let output = assert_native_matches_python_output(
         &project,
         "items = [10, 20, 30]\n\
          del items[1]\n\
          print(items)\n\
          data = {'a': 1, 'b': 2}\n\
          del data['a']\n\
-         print(data)\n",
+         print(data)\n\
+         dynamic = [1, 2]\n\
+         dynamic = {'key': 3}\n\
+         del dynamic['key']\n\
+         print(dynamic)\n",
     );
+    println!("indexed deletion: list and dictionary\n{output}");
     cleanup(project);
+}
+
+#[test]
+fn indexed_deletion_supports_ordered_multiple_and_mixed_targets() {
+    let project = temporary_project("indexed-multiple-deletion");
+    let output = assert_native_matches_python_output(
+        &project,
+        "items = [0, 1, 2, 3]\n\
+         del items[1], items[-1]\n\
+         print(items)\n\
+         data = {'a': 1, 'b': 2, 'c': 3}\n\
+         del data['a'], data['b']\n\
+         print(data)\n\
+         marker = 9\n\
+         del marker, items[0]\n\
+         print(items)\n",
+    );
+    println!("indexed deletion: ordered multiple and mixed targets\n{output}");
+    cleanup(project);
+}
+
+#[test]
+fn indexed_deletion_errors_match_python_and_are_catchable() {
+    for (name, source, kind) in [
+        (
+            "missing-dict-key",
+            "data = {'present': 1}\ndel data['missing']\n",
+            "KeyError",
+        ),
+        (
+            "missing-dynamic-dict-key",
+            "data = [1]\ndata = {'present': 1}\ndel data['missing']\n",
+            "KeyError",
+        ),
+        (
+            "out-of-range-list-index",
+            "items = [1, 2]\ndel items[2]\n",
+            "IndexError",
+        ),
+        (
+            "negative-out-of-range-list-index",
+            "items = [1, 2]\ndel items[-3]\n",
+            "IndexError",
+        ),
+        (
+            "unsupported-tuple-target",
+            "items = (1, 2)\ndel items[0]\n",
+            "TypeError",
+        ),
+    ] {
+        let project = temporary_project(&format!("delete-error-{name}"));
+        assert_native_exception_matches_python(&project, source, kind);
+        cleanup(project);
+    }
+
+    let project = temporary_project("catchable-delete-error");
+    let output = assert_native_matches_python_output(
+        &project,
+        "items = [0, 1, 2]\n\
+         data = {'present': 1}\n\
+         try:\n\
+         \x20   del items[0], data['missing']\n\
+         except KeyError:\n\
+         \x20   print(items)\n",
+    );
+    println!("indexed deletion: caught failure preserves earlier deletion\n{output}");
+    cleanup(project);
+}
+
+#[test]
+fn deleting_an_unbound_name_matches_python_exception_type_and_message() {
+    for (name, source, kind) in [
+        ("global", "del missing\n", "NameError"),
+        (
+            "local",
+            "def f():\n\
+             \x20   del missing\n\
+             f()\n",
+            "UnboundLocalError",
+        ),
+    ] {
+        let project = temporary_project(&format!("unbound-delete-{name}"));
+        assert_native_exception_matches_python(&project, source, kind);
+        cleanup(project);
+    }
 }
 
 #[test]
 fn caught_name_error_after_deleted_lookup_matches_python() {
     let project = temporary_project("caught-name-error");
-    assert_native_matches_python(
+    let output = assert_native_matches_python_output(
         &project,
         "x = 10\n\
          del x\n\
@@ -390,6 +538,7 @@ fn caught_name_error_after_deleted_lookup_matches_python() {
          except NameError:\n\
          \x20   print('caught')\n",
     );
+    println!("scope scenario: lookup after deletion caught as NameError\n{output}");
     cleanup(project);
 }
 
@@ -408,18 +557,7 @@ fn name_lookup_after_global_or_local_del_reports_name_error() {
         ),
     ] {
         let project = temporary_project(&format!("deleted-name-{name}"));
-        write_program(&project, source);
-        let output = run_tarvos(&project, &["run", "main.py"]);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success(),
-            "deleted-name lookup unexpectedly succeeded:\nstdout:\n{stdout}\nstderr:\n{stderr}"
-        );
-        assert!(
-            stderr.contains(expected),
-            "missing deleted name did not report {expected}:\nstdout:\n{stdout}\nstderr:\n{stderr}"
-        );
+        assert_native_exception_matches_python(&project, source, expected);
         cleanup(project);
     }
 }
@@ -427,7 +565,7 @@ fn name_lookup_after_global_or_local_del_reports_name_error() {
 #[test]
 fn returned_counter_closure_runs_natively() {
     let project = temporary_project("returned-counter-closure");
-    assert_native_matches_python(
+    let output = assert_native_matches_python_output(
         &project,
         "def make_counter():\n\
          \x20   count = 0\n\
@@ -442,15 +580,16 @@ fn returned_counter_closure_runs_natively() {
          print(counter())\n\
          print(counter())\n",
     );
+    println!("scope scenario: returned mutable closure counter\n{output}");
     cleanup(project);
 }
 
 #[test]
 fn nested_closure_across_multiple_enclosing_scopes_runs_natively() {
     let project = temporary_project("nested-multi-level-closure");
-    assert_native_matches_python(
-         &project,
-         "def outer():\n\
+    let output = assert_native_matches_python_output(
+        &project,
+        "def outer():\n\
           \x20   x = 1\n\
           \x20   def middle():\n\
           \x20       def inner():\n\
@@ -464,13 +603,14 @@ fn nested_closure_across_multiple_enclosing_scopes_runs_natively() {
           print(counter())\n\
           print(counter())\n",
     );
+    println!("scope scenario: multi-level nested closures\n{output}");
     cleanup(project);
 }
 
 #[test]
 fn multiple_closures_share_one_mutable_capture() {
     let project = temporary_project("shared-mutable-capture");
-    assert_native_matches_python(
+    let output = assert_native_matches_python_output(
         &project,
         "def outer():\n\
          \x20   values = [1]\n\
@@ -483,6 +623,7 @@ fn multiple_closures_share_one_mutable_capture() {
          \n\
          outer()\n",
     );
+    println!("scope scenario: shared mutable capture\n{output}");
     cleanup(project);
 }
 
@@ -535,10 +676,7 @@ fn nested_function_and_dynamic_runtime_emit_one_tarvos_val_module() {
 #[test]
 fn no_duplicate_scope_helper_emission() {
     let project = temporary_project("no-duplicate-scope-helpers");
-    let input = write_program(
-        &project,
-        "x = 1\ndel x\n",
-    );
+    let input = write_program(&project, "x = 1\ndel x\n");
     let output = run_tarvos(
         &project,
         &[
@@ -578,10 +716,7 @@ fn no_duplicate_scope_helper_emission() {
 #[test]
 fn required_runtime_dependencies_emitted() {
     let project = temporary_project("required-runtime-deps");
-    let input = write_program(
-        &project,
-        "x = 1\nprint(x)\n",
-    );
+    let input = write_program(&project, "x = 1\nprint(x)\n");
     let output = run_tarvos(
         &project,
         &[
@@ -607,10 +742,7 @@ fn required_runtime_dependencies_emitted() {
         );
     }
 
-    let input2 = write_program(
-        &project,
-        "x = 1\ndel x\nprint(x)\n",
-    );
+    let input2 = write_program(&project, "x = 1\ndel x\nprint(x)\n");
     let output2 = run_tarvos(
         &project,
         &[
@@ -644,10 +776,7 @@ fn required_runtime_dependencies_emitted() {
 #[test]
 fn repeated_compilation_no_emitter_state_leak() {
     let project = temporary_project("repeat-compile-no-leak");
-    let input = write_program(
-        &project,
-        "x = 1\ny = 2\nprint(x + y)\n",
-    );
+    let input = write_program(&project, "x = 1\ny = 2\nprint(x + y)\n");
     let run_compile = |suffix: &str| {
         let output = run_tarvos(
             &project,
@@ -673,6 +802,19 @@ fn repeated_compilation_no_emitter_state_leak() {
     assert_eq!(
         first, second,
         "repeated compilation produced different output (emitter state leak)"
+    );
+    write_program(&project, "value = 1\nvalue = 'dynamic'\nprint(value)\n");
+    let dynamic = run_compile("dynamic");
+    assert_eq!(
+        dynamic.matches("mod tarvos_val").count(),
+        1,
+        "dynamic recompilation should emit one runtime module"
+    );
+    write_program(&project, "x = 1\ny = 2\nprint(x + y)\n");
+    let after_dynamic = run_compile("after-dynamic");
+    assert_eq!(
+        after_dynamic, first,
+        "a prior dynamic compilation leaked runtime state into a static program"
     );
     cleanup(project);
 }
@@ -1540,4 +1682,3 @@ fn the_default_output_name_is_derived_from_the_input() {
     );
     cleanup(project);
 }
-

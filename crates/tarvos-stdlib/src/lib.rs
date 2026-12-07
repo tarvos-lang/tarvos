@@ -10,6 +10,7 @@ pub mod json;
 pub mod math;
 pub mod os;
 pub mod random;
+pub mod statistics;
 pub mod sys;
 pub mod time;
 

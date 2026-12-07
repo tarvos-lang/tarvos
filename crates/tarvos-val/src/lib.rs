@@ -166,20 +166,14 @@ impl TarvosVal {
                     index
                 };
                 if resolved < 0 || resolved >= items.len() as i64 {
-                    return Err("IndexError: list deletion index out of range".to_string());
+                    return Err("IndexError: list assignment index out of range".to_string());
                 }
                 items.remove(resolved as usize);
                 Ok(())
             }
-            TarvosVal::Dict(entries) => {
-                let key = DictKey::from_value(index)?;
-                if entries.borrow_mut().remove(&key).is_none() {
-                    return Err("KeyError: key not found".to_string());
-                }
-                Ok(())
-            }
+            TarvosVal::Dict(_) => self.dict_delete_value(index).map(|_| ()),
             other => Err(format!(
-                "TypeError: '{}' object does not support item deletion",
+                "TypeError: '{}' object doesn't support item deletion",
                 other.type_name()
             )),
         }
@@ -535,7 +529,7 @@ impl TarvosVal {
                     .ok_or_else(|| format!("KeyError: {}", repr(key)))
             }
             _ => Err(format!(
-                "'{}' object does not support item deletion",
+                "'{}' object doesn't support item deletion",
                 self.type_name()
             )),
         }

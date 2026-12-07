@@ -4,7 +4,7 @@
 <div align="center">
 
 [![CI](https://github.com/repo-tech/Tarvos/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/Tarvos/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/version-1.3.2-blue.svg)](https://github.com/repo-tech/Tarvos/releases)
+[![Release](https://img.shields.io/badge/version-2.4.0-blue.svg)](https://github.com/repo-tech/Tarvos/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL3.0-yellow.svg)](https://opensource.org/licenses/GPL-3.0)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
 
@@ -46,6 +46,19 @@ generators, decorators, `async`/`await`, and the wider standard library. These
 are reported as unsupported rather than stubbed. `docs/COMPATIBILITY.md` is the
 authoritative, machine-generated list, and CI fails if it drifts from the code.
 
+## What's new in v2.4.0
+
+- More programs with variables rebound across types now compile natively;
+  unsupported Python remains explicit rather than silently falling back.
+- Native JSON, statistics, collections, and OS path support, backed by
+  CPython differential tests.
+- Build manifests and artifact validation make generated binaries and their
+  runtime requirements inspectable.
+- Plugin, language-registry, universal-IR, and migration-planning modules are
+  experimental foundations, not production-ready multi-language support.
+- Windows release binaries use GNU/MinGW. The README benchmark records the
+  measured workload, compiler versions, and limitations.
+
 ---
 
 ## 🚀 Key Features
@@ -79,11 +92,10 @@ authoritative, machine-generated list, and CI fails if it drifts from the code.
 
 ### Performance claims
 
-Tarvos is **not** claimed to be faster than Nuitka, PyInstaller, or
-RustPython. No fair comparison has been run; see
-[docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the measurements that do exist and
-for why a competitor comparison is not currently constructible. Reported
-figures come from a single machine and are labelled with their conditions.
+Tarvos makes no universal performance claim against Nuitka, PyInstaller, or
+RustPython. The CPython/Rust reference below is one synthetic workload measured
+with the GNU-target v2.4.0 binary; it does not establish a general advantage.
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for conditions and limitations.
 
 ---
 
@@ -98,7 +110,7 @@ tarvos analyze .\app.py --hot-functions
 ```
 
 ```powershell
-# Install the v1.3.1 release candidate without administrator rights.
+# Install the v2.4.0 release without administrator rights.
 .\install.ps1
 ```
 
@@ -187,22 +199,44 @@ tarvos clean
 
 ---
 
-## 📊 Benchmark Fairness & Performance
+## 📊 Benchmarks: measure, don't hype
 
-Tarvos targets numerical kernels, loop induction, and algorithmic recursion. Below are typical speedups over CPython 3.12:
+Tarvos is built for statically analyzable Python workloads that can become
+standalone native executables. Performance depends on the program, compiler
+optimizations, build mode, and machine; a single speedup number hides those
+trade-offs. We publish measured results with the workload, toolchain, and
+conditions rather than promise universal wins.
 
-CI benchmark reports are reproducible, not universal performance promises. Each
-run uses one excluded warm-up, seven measured samples, median/minimum/maximum,
-standard deviation, separate compiler time, stdout parity, and fixed
-toolchain/runner metadata. See [the benchmark methodology](docs/BENCHMARKING.md).
+Run the reproducible local matrix (includes CPython, Tarvos, and Rust; optional
+runtimes are reported when installed):
 
-| Workload | CPython 3.12 | Tarvos (Native Rust) | Speedup |
-| :--- | :--- | :--- | :--- |
-| **Gauss Arithmetic Loop** | 1,240 ms | **0.01 ms** (Closed-form induction) | **>1000x** |
-| **Fibonacci (Iterative/Recursive)** | 850 ms | **8.2 ms** | **103x** |
-| **Nested 3D Matrix Loops** | 1,620 ms | **18.5 ms** | **87x** |
-| **Mandelbrot Escape-Time** | 2,100 ms | **24.0 ms** | **87x** |
-| **Branching / Logic** | 410 ms | **4.9 ms** | **83x** |
+```powershell
+python benchmarks\benchmark_matrix.py --runtime all --repeats 3 --json-output benchmarks\results\runtime_matrix.json
+```
+
+The harness checks deterministic output, separates compilation from execution,
+and records platform/toolchain metadata. See
+[benchmark methodology](docs/BENCHMARKING.md) and
+[recorded measurements](docs/BENCHMARKS.md). No competitor speedup is claimed
+without comparable inputs, versions, and run conditions.
+
+### 2.4.0 GNU release benchmark
+
+Measured on Windows 10 x86_64 with the GNU-target 2.4.0 release binary,
+CPython 3.13.13, and Rust 1.98.0. The deterministic
+`fair_no_fold.py` workload sums 0 through 10,000,000; all three runtimes
+produced `50000005000000`. Three measured runs followed one warm-up; process
+startup is included.
+
+| Runtime | Median | Range | Compile | One-workload ratio vs CPython |
+|---|---:|---:|---:|---:|
+| CPython 3.13.13 | 1,321.9 ms | 1,278.7–1,323.4 ms | — | 1.0x |
+| Tarvos 2.4.0 native output | 10.5 ms | 10.4–10.5 ms | 0.92 s | 125.7x |
+| Rust 1.98.0 | 22.7 ms | 22.7–23.6 ms | 0.94 s | 58.3x |
+
+This is one synthetic loop on one machine, not a general speed promise. It
+measures process runtime, not the time to build Tarvos itself. Reproduce with
+the benchmark command above before comparing other workloads or machines.
 
 ---
 

@@ -1,0 +1,15 @@
+[package]
+name = "tarvos-migration-planner"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+tarvos-language-registry = { path = "../tarvos-language-registry" }
+tarvos-compatibility = { path = "../tarvos-compatibility" }
+tarvos-migration-state = { path = "../tarvos-migration-state" }
+tarvos-project-intelligence = { path = "../tarvos-project-intelligence" }
+
+[dev-dependencies]

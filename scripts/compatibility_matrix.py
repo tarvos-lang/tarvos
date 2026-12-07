@@ -20,7 +20,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "tests" / "corpus"
 MATRIX = ROOT / "docs" / "compatibility.json"
-VERSION = "1.3.1"
+VERSION = "2.4.0"
 
 
 def workspace_version() -> str | None:
@@ -60,8 +60,8 @@ ROWS: list[tuple[str, str, str, list[str], str]] = [
     ("syntax", "lambda", "unsupported", [], "Parsed by the front end, not lowered natively."),
     ("syntax", "generators / decorators / async", "unsupported", [],
      "Not lowered natively; the front end rejects them."),
-    ("syntax", "global/nonlocal/del", "unsupported", [],
-     "Scope mutation and deletion are rejected because the native IR does not model them."),
+    ("syntax", "global/nonlocal/del", "supported", ["19_scope"],
+     "Native executable scope tests cover global assignment, nonlocal assignment, local/global deletion, and shared closure captures."),
     # --- control flow ----------------------------------------------------
     ("control_flow", "if / elif / else", "supported", ["08_control_flow"], ""),
     ("control_flow", "while", "supported", ["08_control_flow"], ""),
@@ -257,11 +257,7 @@ REJECTION_TESTS: dict[str, list[str]] = {
         "rejects/function_decorator",
         "rejects/escaping_generator",
     ],
-    "syntax.global-nonlocal-del": [
-        "rejects/global_declaration",
-        "rejects/nonlocal_declaration",
-        "rejects/delete_statement",
-    ],
+    "syntax.global-nonlocal-del": [],
     "syntax.lambda": ["rejects/lambda_value"],
     "control_flow.for-else-while-else": ["rejects/loop_else"],
     "functions.default-and-annotated-parameters": ["rejects/default_parameter"],

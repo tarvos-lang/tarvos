@@ -1,5 +1,25 @@
 # Benchmarks and binary size
 
+## 2.4.0 GNU release runtime benchmark
+
+Measured on Windows 10 x86_64 using the GNU-target Tarvos 2.4.0 release binary,
+CPython 3.13.13, and rustc 1.98.0. The workload is
+`benchmarks/workloads/fair_no_fold.py` (sum 0 through 10,000,000); each runtime
+printed `50000005000000`. Each row has one warm-up followed by three measured
+process runs. Execution times include process startup.
+
+| Runtime | Median execution | Min–max | Compile time | Observed ratio vs CPython |
+|---|---:|---:|---:|---:|
+| CPython 3.13.13 | 1,321.9 ms | 1,278.7–1,323.4 ms | — | 1.0x |
+| Tarvos 2.4.0 native output | 10.5 ms | 10.4–10.5 ms | 0.92 s | 125.7x |
+| Rust 1.98.0 | 22.7 ms | 22.7–23.6 ms | 0.94 s | 58.3x |
+
+This is one synthetic, loop-heavy workload on one machine. The ratios are
+specific to this case, not general performance claims. The compile column is
+for producing the workload executable, not for building the Tarvos compiler.
+
+## Historical binary-size measurements (Tarvos 1.1.0)
+
 All numbers below were **measured on this repository**, not carried over. The
 harness is `benchmarks/size_benchmark.py`; it prints its own environment and can
 write a JSON report.

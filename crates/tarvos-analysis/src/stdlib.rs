@@ -50,6 +50,7 @@ pub fn native_function(module: &str, name: &str) -> Option<NativeFunction> {
         ("os.path", "isfile") => ("tarvos_os_path_isfile", Type::Bool),
         ("os.path", "isdir") => ("tarvos_os_path_isdir", Type::Bool),
         ("json", "dumps") => ("tarvos_json_dumps_static", Type::String),
+        ("json", "loads") => ("tarvos_json_loads_runtime", Type::Dynamic),
         // statistics. `mean`/`fmean` and the dispersion functions always produce
         // a fresh float. The element-returning functions (`median`, `median_low`,
         // `median_high`, `mode`, `multimode`) yield values taken from the input, so

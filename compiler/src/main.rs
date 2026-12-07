@@ -87,13 +87,18 @@ fn build_artifact(input: &Path) -> Result<PathBuf, String> {
         .arg("--edition=2021")
         .args([
             "-C",
-            "opt-level=z",
+            "opt-level=3",
+            "-C",
+            "target-cpu=native",
             "-C",
             "lto=fat",
             "-C",
             "codegen-units=1",
+            "-C",
+            "panic=abort",
+            "-C",
+            "strip=symbols",
         ])
-        .args(["-C", "panic=abort", "-C", "strip=symbols"])
         .arg("-o")
         .arg(&executable)
         .status()

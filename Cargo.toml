@@ -9,6 +9,13 @@ members = [
     "crates/tarvos-parser",
     "crates/tarvos-types",
     "crates/tarvos-ir",
+    "crates/tarvos-language-registry",
+    "crates/tarvos-plugin-api",
+    "crates/tarvos-universal-ir",
+    "crates/tarvos-compatibility",
+    "crates/tarvos-migration-state",
+    "crates/tarvos-project-intelligence",
+    "crates/tarvos-migration-planner",
     "crates/tarvos-analysis",
     "crates/tarvos-optimizer",
     "crates/tarvos-codegen-rust",
@@ -16,6 +23,13 @@ members = [
     "crates/tarvos-codegen-cloud",
     "crates/tarvos-codegen-cranelift",
     "crates/tarvos-tests",
+    "crates/tarvos-ctfe",
+    "crates/tarvos-val",
+    "crates/tarvos-stdlib",
+    "crates/tarvos-eval",
+    "crates/tarvos-simd",
+    "crates/tarvos-tree-shake",
+    "crates/tarvos-ai-core",
 ]
 
 # Canonical product version.
@@ -26,7 +40,7 @@ members = [
 # verified against this value by `scripts/check_version_consistency.py`, which
 # CI runs on every push.
 [workspace.package]
-version = "1.3.1"
+version = "2.4.0"
 edition = "2021"
 
 [profile.dev]

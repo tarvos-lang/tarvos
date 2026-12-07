@@ -249,13 +249,23 @@ def main():
     for row in rows:
         if row.get("status") in {"unavailable", "failed"}:
             print(f"{row['runtime']}: {row.get('status')} - {row.get('reason', 'unknown reason')}")
-        else:
-            stats = row["execution_ms"]
+            continue
+        stats = row.get("execution_ms")
+        if stats is not None:
             print(
                 f"{row['runtime']}: median {stats['median']:.2f} ms "
                 f"(min {stats['minimum']:.2f}, max {stats['maximum']:.2f}, "
                 f"stdev {stats['standard_deviation']:.2f})"
             )
+            continue
+        samples = row.get("samples_ms")
+        if samples:
+            print(
+                f"{row['runtime']}: median {statistics.median(samples):.2f} ms "
+                f"(min {min(samples):.2f}, max {max(samples):.2f})"
+            )
+            continue
+        raise SystemExit(f"{row['runtime']} benchmark produced no timing samples")
 
     print(f"Output comparison: {output_comparison['status']}")
     if output_comparison["status"] == "fail":

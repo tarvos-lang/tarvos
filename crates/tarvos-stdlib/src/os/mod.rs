@@ -1,5 +1,7 @@
 //! os stdlib lowering.
 
+pub mod path;
+
 use std::env;
 use std::path::Path;
 
@@ -31,4 +33,28 @@ pub fn exit(code: i32) {
 
 pub fn platform() -> String {
     "windows".to_string()
+}
+
+pub fn listdir(p: &str) -> Vec<String> {
+    std::fs::read_dir(p)
+        .ok()
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn mkdir(p: &str) -> bool {
+    std::fs::create_dir(p).is_ok()
+}
+
+pub fn makedirs(p: &str) -> bool {
+    std::fs::create_dir_all(p).is_ok()
+}
+
+pub fn chdir(p: &str) -> bool {
+    std::env::set_current_dir(p).is_ok()
 }

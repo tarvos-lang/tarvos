@@ -20,6 +20,8 @@ pub struct Lowerer {
     function_depth: usize,
     current_class: Option<String>,
     scope_aliases: HashSet<String>,
+    explicit_scope_aliases: HashSet<String>,
+    dynamic_names: HashSet<String>,
     /// Element types for list literals that are empty where they are bound.
     ///
     /// `xs = []` carries no element type of its own; the only evidence is a
@@ -47,6 +49,8 @@ impl Lowerer {
             current_class: None,
             empty_list_hints: HashMap::new(),
             scope_aliases: HashSet::new(),
+            explicit_scope_aliases: HashSet::new(),
+            dynamic_names: HashSet::new(),
         }
     }
 
@@ -62,7 +66,9 @@ impl Lowerer {
         // known here rather than at codegen: inference below asks the type of
         // `x + 1`, and if `x` is still believed to be an `Int` that expression
         // is rejected as `int + str` before anything downstream can widen it.
-        for (name, types) in collect_variable_union_types(&module.body) {
+        let variable_union_types = collect_variable_union_types(&module.body);
+        self.dynamic_names = variable_union_types.keys().cloned().collect();
+        for (name, types) in variable_union_types {
             self.type_context.declare(name, Type::Union(types));
         }
         self.empty_list_hints = variable_types
@@ -178,11 +184,11 @@ impl Lowerer {
         let mut names = HashSet::new();
         for stmt in body {
             match stmt {
-                tarvos_ast::Stmt::Global { names: globals } => {
-                    names.extend(globals.iter().cloned())
-                }
                 tarvos_ast::Stmt::Nonlocal { names: nonlocals } => {
                     names.extend(nonlocals.iter().cloned())
+                }
+                tarvos_ast::Stmt::Global { names: globals } => {
+                    names.extend(globals.iter().cloned())
                 }
                 tarvos_ast::Stmt::If { body, orelse, .. } => {
                     names.extend(Self::lower_scope_aliases(body));
@@ -228,7 +234,9 @@ impl Lowerer {
                     tarvos_ast::Stmt::Nonlocal { names: nonlocals } => {
                         names.extend(nonlocals.iter().cloned())
                     }
-                    tarvos_ast::Stmt::FunctionDef { body, .. } => scan(body, names),
+                    tarvos_ast::Stmt::Global { names: globals } => {
+                        names.extend(globals.iter().cloned())
+                    }
                     tarvos_ast::Stmt::If { body, orelse, .. } => {
                         scan(body, names);
                         scan(orelse, names);
@@ -246,11 +254,49 @@ impl Lowerer {
                         scan(orelse, names);
                         scan(finalbody, names);
                     }
+                    tarvos_ast::Stmt::FunctionDef { body, .. } => scan(body, names),
                     _ => {}
                 }
             }
         }
 
+        let mut names = HashSet::new();
+        scan(body, &mut names);
+        names
+    }
+
+    fn lower_delete_aliases(body: &[tarvos_ast::Stmt]) -> HashSet<String> {
+        fn scan(body: &[tarvos_ast::Stmt], names: &mut HashSet<String>) {
+            for stmt in body {
+                match stmt {
+                    tarvos_ast::Stmt::Delete { targets } => {
+                        for target in targets {
+                            if let tarvos_ast::Expr::Name { id } = target {
+                                names.insert(id.clone());
+                            }
+                        }
+                    }
+                    tarvos_ast::Stmt::If { body, orelse, .. } => {
+                        scan(body, names);
+                        scan(orelse, names);
+                    }
+                    tarvos_ast::Stmt::While { body, .. } => scan(body, names),
+                    tarvos_ast::Stmt::For { body, .. } => scan(body, names),
+                    tarvos_ast::Stmt::Try {
+                        body,
+                        orelse,
+                        finalbody,
+                        ..
+                    } => {
+                        scan(body, names);
+                        scan(orelse, names);
+                        scan(finalbody, names);
+                    }
+                    tarvos_ast::Stmt::FunctionDef { body, .. } => scan(body, names),
+                    _ => {}
+                }
+            }
+        }
         let mut names = HashSet::new();
         scan(body, &mut names);
         names
@@ -324,7 +370,12 @@ impl Lowerer {
                         scan(orelse, names);
                     }
                     tarvos_ast::Stmt::While { body, .. } => scan(body, names),
-                    tarvos_ast::Stmt::Try { body, orelse, finalbody, .. } => {
+                    tarvos_ast::Stmt::Try {
+                        body,
+                        orelse,
+                        finalbody,
+                        ..
+                    } => {
                         scan(body, names);
                         scan(orelse, names);
                         scan(finalbody, names);
@@ -412,7 +463,12 @@ impl Lowerer {
                         scan_expr(iter, names);
                         scan(body, names);
                     }
-                    tarvos_ast::Stmt::Try { body, orelse, finalbody, .. } => {
+                    tarvos_ast::Stmt::Try {
+                        body,
+                        orelse,
+                        finalbody,
+                        ..
+                    } => {
                         scan(body, names);
                         scan(orelse, names);
                         scan(finalbody, names);
@@ -684,23 +740,56 @@ impl Lowerer {
             tarvos_ast::Stmt::Nonlocal { .. } => Ok(Stmt::Pass),
 
             tarvos_ast::Stmt::Delete { targets } => {
-                let mut names = Vec::new();
-                let mut calls = Vec::new();
+                let mut operations = Vec::new();
                 for target in targets {
                     match target {
-                        tarvos_ast::Expr::Name { id } => names.push(Value::String(id.clone())),
+                        tarvos_ast::Expr::Name { id } => {
+                            let explicitly_scoped =
+                                self.explicit_scope_aliases.contains(id);
+                            let delete_function =
+                                if self.function_depth > 0 && !explicitly_scoped {
+                                    "__tarvos_result_scope_delete_local"
+                                } else {
+                                    "__tarvos_result_scope_delete_many"
+                                };
+                            operations.push(Stmt::Expr(Value::Call {
+                                function: delete_function.to_string(),
+                                args: vec![Value::List {
+                                    elements: vec![Value::String(id.clone())],
+                                    element_type: Type::String,
+                                }],
+                                return_type: Type::Unknown,
+                            }));
+                        }
                         tarvos_ast::Expr::Subscript { value, index } => {
                             let container = self.lower_expr(value)?;
                             let key = self.lower_expr(index)?;
                             let container_type = self.value_type(&container)?;
-                            let function = match container_type {
-                                Type::Array(_) => "__tarvos_delete_list_index",
-                                Type::Dict { .. } => "__tarvos_delete_dict_entry",
-                                _ => "__tarvos_delete_dynamic_index",
+                            let name_is_dynamic =
+                                matches!(value.as_ref(), tarvos_ast::Expr::Name { id } if self.dynamic_names.contains(id));
+                            let function = if name_is_dynamic {
+                                "__tarvos_result_delete_dynamic_index"
+                            } else {
+                                match container_type {
+                                Type::Array(_) => "__tarvos_result_delete_list_index",
+                                Type::Dict { .. } => "__tarvos_result_delete_dict_entry",
+                                Type::Unknown | Type::Dynamic | Type::Union(_) => {
+                                    "__tarvos_result_delete_dynamic_index"
+                                }
+                                _ => "__tarvos_result_delete_unsupported_index",
+                                }
                             };
-                            calls.push(Stmt::Expr(Value::Call {
+                            let mut args = vec![container, key];
+                            if function == "__tarvos_result_delete_unsupported_index" {
+                                let python_type = match container_type {
+                                    Type::Tuple(_) => "tuple".to_string(),
+                                    other => other.to_string(),
+                                };
+                                args.push(Value::String(python_type));
+                            }
+                            operations.push(Stmt::Expr(Value::Call {
                                 function: function.to_string(),
-                                args: vec![container, key],
+                                args,
                                 return_type: Type::Unknown,
                             }));
                         }
@@ -709,34 +798,14 @@ impl Lowerer {
                         ),
                     }
                 }
-                if !names.is_empty() && !calls.is_empty() {
-                    bail!("mixed del targets are not supported natively");
-                }
-                if !names.is_empty() {
-                    if names.len() != targets.len() {
-                        bail!("mixed del targets are not supported natively");
-                    }
-                    let explicitly_scoped = names.iter().any(|name| match name {
-                        Value::String(name) => self.scope_aliases.contains(name),
-                        _ => false,
-                    });
-                    let delete_function = if self.function_depth > 0 && !explicitly_scoped {
-                        "__tarvos_scope_delete_local"
-                    } else {
-                        "__tarvos_scope_delete_many"
-                    };
-                    Ok(Stmt::Expr(Value::Call {
-                        function: delete_function.to_string(),
-                        args: vec![Value::List {
-                            elements: names,
-                            element_type: Type::String,
-                        }],
-                        return_type: Type::Unknown,
-                    }))
-                } else if calls.len() == 1 {
-                    Ok(calls.pop().unwrap())
-                } else {
-                    bail!("multiple indexed del targets are not supported natively")
+                match operations.len() {
+                    0 => Ok(Stmt::Pass),
+                    1 => Ok(operations.pop().unwrap()),
+                    _ => Ok(Stmt::If {
+                        test: Value::Bool(true),
+                        body: operations,
+                        orelse: Vec::new(),
+                    }),
                 }
             }
 
@@ -817,6 +886,19 @@ impl Lowerer {
                                                         self.lower_static_json_expr(args)?,
                                                     ));
                                                 }
+                                                if function.rust_name == "tarvos_json_loads_runtime"
+                                                {
+                                                    let args_ir = args
+                                                        .iter()
+                                                        .map(|arg| self.lower_expr(arg))
+                                                        .collect::<Result<Vec<_>>>()?;
+                                                    return Ok(Stmt::Expr(Value::Call {
+                                                        function: "tarvos_json_loads_runtime"
+                                                            .to_string(),
+                                                        args: args_ir,
+                                                        return_type: Type::Unknown,
+                                                    }));
+                                                }
                                                 let args_ir = args
                                                     .iter()
                                                     .map(|arg| self.lower_expr(arg))
@@ -838,10 +920,15 @@ impl Lowerer {
                             }
                             _ => {
                                 if !keywords.is_empty() {
-                                    bail!("dynamic call keyword arguments are not supported natively");
+                                    bail!(
+                                        "dynamic call keyword arguments are not supported natively"
+                                    );
                                 }
                                 let receiver = self.lower_expr(function.as_ref())?;
-                                let args_ir = args.iter().map(|arg| self.lower_expr(arg)).collect::<Result<Vec<_>>>()?;
+                                let args_ir = args
+                                    .iter()
+                                    .map(|arg| self.lower_expr(arg))
+                                    .collect::<Result<Vec<_>>>()?;
                                 let mut dynamic_args = vec![receiver];
                                 dynamic_args.extend(args_ir);
                                 return Ok(Stmt::Expr(Value::Call {
@@ -876,6 +963,17 @@ impl Lowerer {
                                 if let Some(function) = native_function(module, method) {
                                     if function.rust_name == "tarvos_json_dumps_static" {
                                         return Ok(Stmt::Expr(self.lower_static_json_expr(args)?));
+                                    }
+                                    if function.rust_name == "tarvos_json_loads_runtime" {
+                                        let args_ir = args
+                                            .iter()
+                                            .map(|arg| self.lower_expr(arg))
+                                            .collect::<Result<Vec<_>>>()?;
+                                        return Ok(Stmt::Expr(Value::Call {
+                                            function: "tarvos_json_loads_runtime".to_string(),
+                                            args: args_ir,
+                                            return_type: Type::Unknown,
+                                        }));
                                     }
                                     let args_ir = args
                                         .iter()
@@ -969,6 +1067,8 @@ impl Lowerer {
                 let parent_loop_depth = self.loop_depth;
                 let parent_try_depth = self.try_depth;
                 let parent_scope_aliases = std::mem::take(&mut self.scope_aliases);
+                let parent_explicit_scope_aliases =
+                    std::mem::take(&mut self.explicit_scope_aliases);
                 // Start nested functions with a copy of the enclosing type
                 // context. Captured locals such as a list need their concrete
                 // type visible while lowering the nested body; otherwise
@@ -993,29 +1093,24 @@ impl Lowerer {
                     params.push((arg_name.clone(), arg_type));
                 }
 
-                self.scope_aliases = Self::lower_scope_aliases(body);
-                // Names captured by nested closures through mutations (e.g.
-                // `values.append(...)`) must also be scope aliases so their
-                // initial binding is emitted through `__tarvos_scope_set`
-                // instead of a plain local `let`. Without this, the first
-                // binding escapes to a stack-local `Vec` while closures read
-                // from `__TARVOS_SCOPE`, causing the shared capture to lose
-                // the initial value.
-                self.scope_aliases
-                    .extend(Self::lower_nested_capture_aliases(body));
+                self.explicit_scope_aliases = Self::lower_scope_aliases(body);
+                self.scope_aliases = self.explicit_scope_aliases.clone();
+                for deleted in Self::lower_delete_aliases(body) {
+                    self.scope_aliases.insert(deleted);
+                }
+                let nested_captures = Self::lower_nested_capture_aliases(body);
+                self.scope_aliases.extend(nested_captures.iter().cloned());
                 let assigned = Self::lower_assigned_names(body);
-                let referenced = Self::lower_referenced_names(body);
-                for name in &assigned {
-                    if self.scope_aliases.contains(name) {
-                        // Explicit global/nonlocal declarations keep the alias.
-                    } else {
-                        self.scope_aliases.remove(name);
+                for name in &parent_scope_aliases {
+                    if !assigned.contains(name.as_str()) || nested_captures.contains(name.as_str())
+                    {
+                        self.scope_aliases.insert(name.clone());
                     }
                 }
                 for captured in parent_context.symbols.keys() {
-                    if referenced.contains(captured)
-                        && !assigned.contains(captured)
-                        && !args.contains(captured)
+                    if !args.contains(captured)
+                        && (nested_captures.contains(captured)
+                            || Self::lower_referenced_names(body).contains(captured))
                     {
                         self.scope_aliases.insert(captured.clone());
                     }
@@ -1035,6 +1130,7 @@ impl Lowerer {
                 self.loop_depth = parent_loop_depth;
                 self.try_depth = parent_try_depth;
                 self.scope_aliases = parent_scope_aliases;
+                self.explicit_scope_aliases = parent_explicit_scope_aliases;
 
                 let param_types: Vec<tarvos_types::Type> =
                     params.iter().map(|(_, ty)| ty.clone()).collect();
@@ -1899,6 +1995,14 @@ impl Lowerer {
                     if function_name == "tarvos_json_dumps_static" {
                         return self.lower_static_json_expr(args);
                     }
+                    if function_name == "tarvos_json_loads_runtime" {
+                        let args_ir = self.lower_call_args(&function_name, args, keywords)?;
+                        return Ok(Value::Call {
+                            function: "tarvos_json_loads_runtime".to_string(),
+                            args: args_ir,
+                            return_type: Type::Unknown,
+                        });
+                    }
                     let args_ir = self.lower_call_args(&function_name, args, keywords)?;
                     if function_name == "range"
                         && args_ir.iter().any(|arg| matches!(arg, Value::Int128(_)))
@@ -1950,6 +2054,17 @@ impl Lowerer {
                             if function.rust_name == "tarvos_json_dumps_static" {
                                 return self.lower_static_json_expr(args);
                             }
+                            if function.rust_name == "tarvos_json_loads_runtime" {
+                                let args_ir = args
+                                    .iter()
+                                    .map(|arg| self.lower_expr(arg))
+                                    .collect::<Result<Vec<_>>>()?;
+                                return Ok(Value::Call {
+                                    function: "tarvos_json_loads_runtime".to_string(),
+                                    args: args_ir,
+                                    return_type: Type::Unknown,
+                                });
+                            }
                             let args_ir = args
                                 .iter()
                                 .map(|arg| self.lower_expr(arg))
@@ -1967,6 +2082,17 @@ impl Lowerer {
                         if let Some(function) = native_function(module, method) {
                             if function.rust_name == "tarvos_json_dumps_static" {
                                 return self.lower_static_json_expr(args);
+                            }
+                            if function.rust_name == "tarvos_json_loads_runtime" {
+                                let args_ir = args
+                                    .iter()
+                                    .map(|arg| self.lower_expr(arg))
+                                    .collect::<Result<Vec<_>>>()?;
+                                return Ok(Value::Call {
+                                    function: "tarvos_json_loads_runtime".to_string(),
+                                    args: args_ir,
+                                    return_type: Type::Unknown,
+                                });
                             }
                             let args_ir = args
                                 .iter()
@@ -3322,6 +3448,19 @@ fn annotation_type(annotation: &str) -> Type {
 fn expression_type_with_names(expr: &tarvos_ast::Expr, names: &HashMap<String, Type>) -> Type {
     match expr {
         tarvos_ast::Expr::Name { id } => names.get(id).cloned().unwrap_or(Type::Unknown),
+        tarvos_ast::Expr::Dict { keys, values } => Type::Dict {
+            key: Box::new(
+                keys.first()
+                    .map(|key| expression_type_with_names(key, names))
+                    .unwrap_or(Type::Unknown),
+            ),
+            value: Box::new(
+                values
+                    .first()
+                    .map(|value| expression_type_with_names(value, names))
+                    .unwrap_or(Type::Unknown),
+            ),
+        },
         tarvos_ast::Expr::Binary { left, right, .. } => binary_result_type(
             expression_type_with_names(left, names),
             expression_type_with_names(right, names),

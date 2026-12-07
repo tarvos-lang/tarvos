@@ -125,8 +125,16 @@ pub fn __tarvos_dynamic_call(
 }
 
 #[allow(dead_code)]
-pub fn __tarvos_delete_dynamic_index(container: &__TarvosValue, index: &__TarvosValue) {
-    runtime_result(container.delete_index(index))
+pub fn __tarvos_result_delete_dynamic_index(
+    container: &__TarvosValue,
+    index: &__TarvosValue,
+) -> __TarvosResult<()> {
+    container.delete_index(index).map_err(|error| {
+        let (kind, message) = error
+            .split_once(": ")
+            .unwrap_or(("RuntimeError", error.as_str()));
+        __TarvosError::new(kind, message)
+    })
 }
 
 #[allow(dead_code)]

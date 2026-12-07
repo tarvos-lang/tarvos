@@ -42,3 +42,24 @@ pub fn isinf(x: f64) -> bool {
 pub fn isnan(x: f64) -> bool {
     x.is_nan()
 }
+pub fn asin(x: f64) -> f64 {
+    x.asin()
+}
+pub fn acos(x: f64) -> f64 {
+    x.acos()
+}
+pub fn atan(x: f64) -> f64 {
+    x.atan()
+}
+pub fn log10(x: f64) -> f64 {
+    x.log10()
+}
+pub fn hypot(x: f64, y: f64) -> f64 {
+    x.hypot(y)
+}
+pub fn atan2(y: f64, x: f64) -> f64 {
+    y.atan2(x)
+}
+pub fn isfinite(x: f64) -> bool {
+    x.is_finite()
+}

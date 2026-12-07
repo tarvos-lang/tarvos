@@ -26,7 +26,7 @@ Nothing here is inferred from the fact that Python parses.
 
 ## Current summary
 <!-- compatibility-matrix:start -->
-102 classified features: **14 partial**, **1 planned**, **57 supported**, **30 unsupported**.
+102 classified features: **14 partial**, **1 planned**, **58 supported**, **29 unsupported**.
 
 | ID | Category | Feature | Status | Evidence |
 |---|---|---|---|---|
@@ -44,7 +44,7 @@ Nothing here is inferred from the fact that Python parses.
 | `syntax.classes` | syntax | classes | unsupported | rejection: `rejects/class_definition`, `rejects/class_inheritance` |
 | `syntax.lambda` | syntax | lambda | unsupported | rejection: `rejects/lambda_value` |
 | `syntax.generators-decorators-async` | syntax | generators / decorators / async | unsupported | rejection: `rejects/async_function`, `rejects/function_decorator`, `rejects/escaping_generator` |
-| `syntax.global-nonlocal-del` | syntax | global/nonlocal/del | unsupported | rejection: `rejects/global_declaration`, `rejects/nonlocal_declaration`, `rejects/delete_statement` |
+| `syntax.global-nonlocal-del` | syntax | global/nonlocal/del | supported | parity: `19_scope` |
 | `control_flow.if-elif-else` | control_flow | if / elif / else | supported | parity: `08_control_flow` |
 | `control_flow.while` | control_flow | while | supported | parity: `08_control_flow` |
 | `control_flow.for` | control_flow | for | supported | parity: `08_control_flow`, `22_data_pipeline` |

@@ -110,6 +110,27 @@ Map IR to Rust:
 - Further optimized by LLVM
 - Produces native machine code
 
+### Dynamic Runtime Boundary
+
+The CLI invokes `rustc` directly, so a Cargo dependency on `tarvos-val` is not
+available to generated source as an `--extern` crate. When code generation
+requires tagged dynamic values, `tarvos-codegen-rust` embeds the canonical
+`tarvos-val` source into the generated Rust module and emits thin adapters that
+call its value operations. The path dependency is used by the code generator to
+obtain that source; the generated executable does not need Cargo, a Tarvos
+runtime library, or CPython at execution time.
+
+This keeps generated programs standalone and leaves static programs on their
+existing native path without embedding the dynamic runtime. The trade-off is
+that a dynamic program includes a copy of the runtime source in its generated
+Rust and binary, and runtime updates take effect when the program is rebuilt.
+Compiler-generated integration currently covers dynamic rebinding; compiler
+scope/closure execution and `global`/`nonlocal`/`del` remain unsupported. The
+dynamic dictionary path accepts string, `None`, boolean, integer, and float
+keys, and treats equal boolean/integer/float values as the same key. Tuple,
+function, and object keys are not supported; this is not full Python dictionary
+compatibility.
+
 ## Type Context & Symbol Table
 
 The `TypeContext` maintains symbol bindings:

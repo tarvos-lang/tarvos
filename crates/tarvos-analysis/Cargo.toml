@@ -9,6 +9,7 @@ thiserror = "2"
 tarvos-types = { path = "../tarvos-types" }
 tarvos-ast = { path = "../tarvos-ast" }
 tarvos-ir = { path = "../tarvos-ir" }
+tarvos-plugin-api = { path = "../tarvos-plugin-api" }
 
 # Only for the dependency-classification tests, which parse real Python to check
 # the classification against an actual import statement rather than a hand-built

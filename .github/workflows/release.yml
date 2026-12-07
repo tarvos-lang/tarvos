@@ -269,6 +269,7 @@ jobs:
 
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+      RUSTUP_TOOLCHAIN: ${{ matrix.platform == 'windows-x86_64' && 'stable-x86_64-pc-windows-gnu' || 'stable-x86_64-unknown-linux-gnu' }}
       # Size- and stripping-oriented flags, but deliberately portable.
       # -C target-cpu=native produced a binary tuned to the runner's own CPU
       # that can fault on older hardware, which is unacceptable in a download.
@@ -318,6 +319,7 @@ jobs:
           echo "tag commit : $tag_commit"
           echo "HEAD       : $head_commit"
           echo "target     : ${{ matrix.platform }}"
+          echo "toolchain  : $RUSTUP_TOOLCHAIN"
           echo "asset      : ${{ matrix.asset_name }}"
           echo "rustflags  : $RUSTFLAGS"
           if [ "$tag_commit" != "$head_commit" ]; then
@@ -640,8 +642,8 @@ jobs:
           find release-assets -type f -printf '%f\n' | sort
           # The documented install one-liners are
           #
-          #   irm  https://github.com/<repo>/releases/download/v1.3.1/install.ps1 | iex
-          #   curl -fsSL https://github.com/<repo>/releases/download/v1.3.1/install.sh | sh
+          #   irm  https://github.com/<repo>/releases/download/v2.4.0/install.ps1 | iex
+          #   curl -fsSL https://github.com/<repo>/releases/download/v2.4.0/install.sh | sh
           #
           # so `install.ps1` and `install.sh` have to exist as release assets on
           # the engine release. They never did: both files are tracked in the
