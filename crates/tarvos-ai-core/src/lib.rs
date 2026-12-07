@@ -374,12 +374,11 @@ impl HybridPlanner {
             FallbackStrategy::DeterministicOnly | FallbackStrategy::AIWithDeterministicFallback => {
                 Ok(self.deterministic_proposal(context))
             }
-            FallbackStrategy::AIRequired => {
-                Err(anyhow::anyhow!(
-                    "AI provider required but none is usable for {} -> {} migration",
-                    context.source_language, context.target_language
-                ))
-            }
+            FallbackStrategy::AIRequired => Err(anyhow::anyhow!(
+                "AI provider required but none is usable for {} -> {} migration",
+                context.source_language,
+                context.target_language
+            )),
         }
     }
 
@@ -393,9 +392,7 @@ impl HybridPlanner {
         TransformationProposal {
             id: format!(
                 "deterministic-{}-{}-{}",
-                context.source_language,
-                context.target_language,
-                context.capability as u8
+                context.source_language, context.target_language, context.capability as u8
             ),
             description: format!(
                 "Deterministic transformation for {} from {} to {}",
@@ -480,23 +477,15 @@ mod tests {
 
     #[test]
     fn ai_context_default_no_source_code() {
-        let ctx = AIContext::new(
-            Language::Python,
-            Language::Go,
-            Capability::Parsing,
-        );
+        let ctx = AIContext::new(Language::Python, Language::Go, Capability::Parsing);
         assert!(!ctx.is_source_code_authorized());
         assert!(ctx.source_code.is_none());
     }
 
     #[test]
     fn ai_context_with_source_code_opt_in() {
-        let ctx = AIContext::new(
-            Language::Python,
-            Language::Go,
-            Capability::Parsing,
-        )
-        .with_source_code("print('hello')".to_string());
+        let ctx = AIContext::new(Language::Python, Language::Go, Capability::Parsing)
+            .with_source_code("print('hello')".to_string());
         assert!(ctx.is_source_code_authorized());
         assert_eq!(ctx.source_code.as_deref(), Some("print('hello')"));
     }
@@ -569,11 +558,7 @@ mod tests {
     #[test]
     fn hybrid_planner_deterministic_only() {
         let planner = HybridPlanner::deterministic();
-        let ctx = AIContext::new(
-            Language::Python,
-            Language::Go,
-            Capability::Parsing,
-        );
+        let ctx = AIContext::new(Language::Python, Language::Go, Capability::Parsing);
         let proposal = planner.propose_transformation(&ctx).unwrap();
         assert_eq!(proposal.provider, "deterministic");
         assert_eq!(proposal.source_language, Language::Python);
@@ -588,11 +573,7 @@ mod tests {
             should_fail: false,
         });
         let planner = HybridPlanner::deterministic().with_provider(provider);
-        let ctx = AIContext::new(
-            Language::Python,
-            Language::Go,
-            Capability::Parsing,
-        );
+        let ctx = AIContext::new(Language::Python, Language::Go, Capability::Parsing);
         let proposal = planner.propose_transformation(&ctx).unwrap();
         assert_eq!(proposal.provider, "mock-ollama");
     }
@@ -607,11 +588,7 @@ mod tests {
         let planner = HybridPlanner::deterministic()
             .with_provider(provider)
             .with_fallback(FallbackStrategy::AIWithDeterministicFallback);
-        let ctx = AIContext::new(
-            Language::Python,
-            Language::Go,
-            Capability::Parsing,
-        );
+        let ctx = AIContext::new(Language::Python, Language::Go, Capability::Parsing);
         let proposal = planner.propose_transformation(&ctx).unwrap();
         assert_eq!(proposal.provider, "deterministic");
     }
@@ -626,11 +603,7 @@ mod tests {
         let planner = HybridPlanner::deterministic()
             .with_provider(provider)
             .with_fallback(FallbackStrategy::AIRequired);
-        let ctx = AIContext::new(
-            Language::Python,
-            Language::Go,
-            Capability::Parsing,
-        );
+        let ctx = AIContext::new(Language::Python, Language::Go, Capability::Parsing);
         let result = planner.propose_transformation(&ctx);
         assert!(result.is_err());
     }
@@ -638,12 +611,8 @@ mod tests {
     #[test]
     fn source_code_not_sent_without_authorization() {
         let planner = HybridPlanner::deterministic();
-        let ctx = AIContext::new(
-            Language::Python,
-            Language::Go,
-            Capability::Parsing,
-        )
-        .with_source_code("private code".to_string());
+        let ctx = AIContext::new(Language::Python, Language::Go, Capability::Parsing)
+            .with_source_code("private code".to_string());
 
         let mut ai_context = ctx.clone();
         if !planner.source_code_authorized {

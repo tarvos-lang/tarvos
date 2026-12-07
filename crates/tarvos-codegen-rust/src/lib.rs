@@ -2266,6 +2266,7 @@ impl RustCodegen {
             out.push_str(PERF_COUNTER_RUNTIME);
         }
         if needs("tarvos_json_dumps_runtime") || needs("tarvos_json_loads_runtime") {
+            emit_tarvos_val_runtime(&mut out, &mut runtime_module_emitted);
             out.push_str(JSON_RUNTIME);
         }
         // Installed before any statement is emitted, because every `is_dynamic`
@@ -3855,8 +3856,7 @@ impl RustCodegen {
                 } else if let Some(v) = value {
                     let mut value_str = match v {
                         Value::Call { function, args, .. }
-                            if Self::is_dynamic(function)
-                                || Self::is_nested_function(function) =>
+                            if Self::is_dynamic(function) || Self::is_nested_function(function) =>
                         {
                             let dynamic_args = args
                                 .iter()
@@ -8035,7 +8035,6 @@ mod tests {
     }
 }
 
-
 /// Regression tests for blocker resolution.
 ///
 /// Blocker A: JSON_RUNTIME raw-string delimiter must not collide with `##`
@@ -8048,6 +8047,19 @@ mod tests {
 #[cfg(test)]
 mod blocker_regression_tests {
     use super::*;
+
+    #[test]
+    fn json_serializer_runtime_embeds_tarvos_val_module() {
+        let module = Module {
+            statements: vec![Stmt::Expr(Value::Call {
+                function: "tarvos_json_dumps_runtime".to_string(),
+                args: vec![Value::Int(1)],
+                return_type: Type::String,
+            })],
+        };
+        let code = RustCodegen::generate(&module).expect("generate JSON serializer runtime");
+        assert!(code.contains("mod tarvos_val"));
+    }
 
     #[test]
     fn json_runtime_raw_string_has_no_hash_collision() {

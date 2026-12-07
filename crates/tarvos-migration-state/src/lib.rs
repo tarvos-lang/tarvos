@@ -53,10 +53,7 @@ impl MigrationStatus {
 
     /// Whether this status blocks migration entirely.
     pub fn is_blocking(self) -> bool {
-        matches!(
-            self,
-            MigrationStatus::Blocked | MigrationStatus::Failed
-        )
+        matches!(self, MigrationStatus::Blocked | MigrationStatus::Failed)
     }
 
     /// Whether explicit user approval is required.
@@ -294,9 +291,7 @@ impl RollbackManager {
     /// Create a new rollback manager.
     pub fn new(project_dir: &Path) -> Self {
         let source_backup_dir = project_dir.join(".tarvos").join("source-backup");
-        Self {
-            source_backup_dir,
-        }
+        Self { source_backup_dir }
     }
 
     /// Get the source backup directory path.
@@ -337,10 +332,7 @@ impl RollbackManager {
         for source_file in source_files {
             match self.restore_file(source_file) {
                 Ok(true) => restored += 1,
-                Ok(false) => errors.push(format!(
-                    "no backup found for {}",
-                    source_file.display()
-                )),
+                Ok(false) => errors.push(format!("no backup found for {}", source_file.display())),
                 Err(e) => errors.push(format!(
                     "failed to restore {}: {}",
                     source_file.display(),

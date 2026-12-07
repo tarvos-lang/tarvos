@@ -60,6 +60,10 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Install components for the selected toolchain
+        shell: bash
+        run: rustup component add rustfmt clippy --toolchain "$RUSTUP_TOOLCHAIN"
+
       # CPython is the *oracle* for the differential suite, so its version is a
       # correctness boundary, not a preference. It is pinned to 3.12 deliberately:
       # a few statistics results differ between 3.12 and 3.13 (a single-element

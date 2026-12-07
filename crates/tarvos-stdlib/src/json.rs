@@ -140,10 +140,7 @@ pub fn loads(s: &str) -> Result<TarvosVal, String> {
     let result = parse_value(&mut chars)?;
     skip_ws(&mut chars);
     if chars.peek().is_some() {
-        return Err(format!(
-            "unexpected character: {}",
-            chars.peek().unwrap()
-        ));
+        return Err(format!("unexpected character: {}", chars.peek().unwrap()));
     }
     Ok(result)
 }
@@ -337,11 +334,11 @@ mod tests {
     }
 
     fn assert_roundtrip(original: &str) {
-        let parsed = loads(original).unwrap_or_else(|e| panic!("parse failed for '{original}': {e}"));
+        let parsed =
+            loads(original).unwrap_or_else(|e| panic!("parse failed for '{original}': {e}"));
         let serialized = dumps(&parsed, 0);
-        let reparsed = loads(&serialized).unwrap_or_else(|e| {
-            panic!("re-parse failed for serialized '{serialized}': {e}")
-        });
+        let reparsed = loads(&serialized)
+            .unwrap_or_else(|e| panic!("re-parse failed for serialized '{serialized}': {e}"));
         assert_eq!(parsed, reparsed, "round-trip mismatch for '{original}'");
     }
 
@@ -393,7 +390,10 @@ mod tests {
     fn dumps_string_control_chars() {
         let s = v_str("\u{0001}");
         let dumped = dumps(&s, 0);
-        assert!(dumped.contains("\\u0001"), "expected \\u0001 escape, got {dumped}");
+        assert!(
+            dumped.contains("\\u0001"),
+            "expected \\u0001 escape, got {dumped}"
+        );
     }
 
     // ========================================================================
@@ -445,10 +445,7 @@ mod tests {
             v_none(),
             v_dict(vec![("nested", v_float(3.5))]),
         ]);
-        assert_eq!(
-            dumps(&l, 0),
-            "[1,\"two\",true,null,{\"nested\":3.5}]"
-        );
+        assert_eq!(dumps(&l, 0), "[1,\"two\",true,null,{\"nested\":3.5}]");
     }
 
     #[test]
@@ -540,17 +537,17 @@ mod tests {
     #[test]
     fn loads_string() {
         assert_eq!(loads("\"hello\""), Ok(v_str("hello")));
-        assert_eq!(loads("\"\"" ), Ok(v_str("")));
-        assert_eq!(loads("\"say \\\"hi\\\"\"" ), Ok(v_str("say \"hi\"")));
-        assert_eq!(loads("\"back\\\\slash\"" ), Ok(v_str("back\\slash")));
-        assert_eq!(loads("\"line1\\nline2\"" ), Ok(v_str("line1\nline2")));
-        assert_eq!(loads("\"tab\\there\"" ), Ok(v_str("tab\there")));
+        assert_eq!(loads("\"\""), Ok(v_str("")));
+        assert_eq!(loads("\"say \\\"hi\\\"\""), Ok(v_str("say \"hi\"")));
+        assert_eq!(loads("\"back\\\\slash\""), Ok(v_str("back\\slash")));
+        assert_eq!(loads("\"line1\\nline2\""), Ok(v_str("line1\nline2")));
+        assert_eq!(loads("\"tab\\there\""), Ok(v_str("tab\there")));
     }
 
     #[test]
     fn loads_unicode_escape() {
-        assert_eq!(loads("\"\\u0041\"" ), Ok(v_str("A")));
-        assert_eq!(loads("\"\\u00e9\"" ), Ok(v_str("é")));
+        assert_eq!(loads("\"\\u0041\""), Ok(v_str("A")));
+        assert_eq!(loads("\"\\u00e9\""), Ok(v_str("é")));
     }
 
     // ========================================================================
@@ -574,10 +571,7 @@ mod tests {
     fn loads_nested_list() {
         assert_eq!(
             loads("[[1,2],3]"),
-            Ok(v_list(vec![
-                v_list(vec![v_int(1), v_int(2)]),
-                v_int(3),
-            ]))
+            Ok(v_list(vec![v_list(vec![v_int(1), v_int(2)]), v_int(3),]))
         );
     }
 
@@ -723,7 +717,9 @@ mod tests {
 
     #[test]
     fn roundtrip_primitives() {
-        for input in ["null", "true", "false", "0", "42", "-7", "3.14", "-2.5", "1e10"] {
+        for input in [
+            "null", "true", "false", "0", "42", "-7", "3.14", "-2.5", "1e10",
+        ] {
             assert_roundtrip(input);
         }
     }

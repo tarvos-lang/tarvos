@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use tarvos_language_registry::{
-    Capability, CompatibilityLevel, Language, LanguageRegistry, default_registry,
+    default_registry, Capability, CompatibilityLevel, Language, LanguageRegistry,
 };
 
 // ============================================================================
@@ -39,7 +39,10 @@ pub enum RiskClassification {
 impl RiskClassification {
     /// Whether this risk level blocks migration entirely.
     pub fn is_blocking(self) -> bool {
-        matches!(self, RiskClassification::Critical | RiskClassification::Blocked)
+        matches!(
+            self,
+            RiskClassification::Critical | RiskClassification::Blocked
+        )
     }
 
     /// Whether migration can proceed with this risk level (with caveats).
@@ -198,9 +201,7 @@ impl CompatibilityReport {
                         source_language
                     ),
                     RiskClassification::Blocked,
-                    Some(
-                        "Use --python-fallback or implement the missing frontend".to_string(),
-                    ),
+                    Some("Use --python-fallback or implement the missing frontend".to_string()),
                 ));
                 overall_level = CompatibilityLevel::Blocked;
                 overall_risk = RiskClassification::Blocked;
@@ -354,9 +355,7 @@ impl CompatibilityReporter {
         capability: Capability,
         min_level: CompatibilityLevel,
     ) -> bool {
-        self.registry
-            .capability_level(language, capability)
-            >= min_level
+        self.registry.capability_level(language, capability) >= min_level
     }
 }
 

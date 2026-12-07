@@ -39,11 +39,7 @@ pub struct DetectedLanguage {
 
 impl DetectedLanguage {
     /// Create a new detected language with high confidence.
-    pub fn high_confidence(
-        language: Language,
-        evidence: Vec<String>,
-        file_count: usize,
-    ) -> Self {
+    pub fn high_confidence(language: Language, evidence: Vec<String>, file_count: usize) -> Self {
         Self {
             language,
             confidence: 0.9,
@@ -53,11 +49,7 @@ impl DetectedLanguage {
     }
 
     /// Create a new detected language with medium confidence.
-    pub fn medium_confidence(
-        language: Language,
-        evidence: Vec<String>,
-        file_count: usize,
-    ) -> Self {
+    pub fn medium_confidence(language: Language, evidence: Vec<String>, file_count: usize) -> Self {
         Self {
             language,
             confidence: 0.6,
@@ -67,11 +59,7 @@ impl DetectedLanguage {
     }
 
     /// Create a new detected language with low confidence.
-    pub fn low_confidence(
-        language: Language,
-        evidence: Vec<String>,
-        file_count: usize,
-    ) -> Self {
+    pub fn low_confidence(language: Language, evidence: Vec<String>, file_count: usize) -> Self {
         Self {
             language,
             confidence: 0.3,
@@ -319,10 +307,7 @@ impl RepositoryScanner {
     }
 
     /// Collect all source files from the directory tree.
-    fn collect_source_files(
-        root: &Path,
-        files: &mut Vec<PathBuf>,
-    ) -> anyhow::Result<()> {
+    fn collect_source_files(root: &Path, files: &mut Vec<PathBuf>) -> anyhow::Result<()> {
         if !root.is_dir() {
             return Ok(());
         }
@@ -356,26 +341,43 @@ impl RepositoryScanner {
         };
         matches!(
             ext,
-            "rs" | "py" | "js" | "ts" | "php" | "rb" | "go" | "r"
-                | "lua" | "c" | "h" | "cpp" | "cc" | "cxx" | "hpp"
-                | "java" | "cs" | "fs" | "kt" | "swift" | "dart"
-                | "scala" | "ex" | "exs" | "pl" | "zig" | "m" | "mm"
+            "rs" | "py"
+                | "js"
+                | "ts"
+                | "php"
+                | "rb"
+                | "go"
+                | "r"
+                | "lua"
+                | "c"
+                | "h"
+                | "cpp"
+                | "cc"
+                | "cxx"
+                | "hpp"
+                | "java"
+                | "cs"
+                | "fs"
+                | "kt"
+                | "swift"
+                | "dart"
+                | "scala"
+                | "ex"
+                | "exs"
+                | "pl"
+                | "zig"
+                | "m"
+                | "mm"
         )
     }
 
-
     /// Detect languages from source files.
-    fn detect_languages(
-        source_files: &[PathBuf],
-    ) -> anyhow::Result<Vec<DetectedLanguage>> {
+    fn detect_languages(source_files: &[PathBuf]) -> anyhow::Result<Vec<DetectedLanguage>> {
         let mut language_files: HashMap<Language, Vec<PathBuf>> = HashMap::new();
 
         for file in source_files {
             if let Some(lang) = Self::language_from_extension(file) {
-                language_files
-                    .entry(lang)
-                    .or_default()
-                    .push(file.clone());
+                language_files.entry(lang).or_default().push(file.clone());
             }
         }
 
@@ -431,9 +433,7 @@ impl RepositoryScanner {
     }
 
     /// Detect build systems from configuration files.
-    fn detect_build_systems(
-        root: &Path,
-    ) -> anyhow::Result<Vec<DetectedBuildSystem>> {
+    fn detect_build_systems(root: &Path) -> anyhow::Result<Vec<DetectedBuildSystem>> {
         let mut systems = Vec::new();
 
         let build_files = [
@@ -462,14 +462,16 @@ impl RepositoryScanner {
             }
         }
 
-        systems.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+        systems.sort_by(|a, b| {
+            b.confidence
+                .partial_cmp(&a.confidence)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         Ok(systems)
     }
 
     /// Detect package managers from lock files.
-    fn detect_package_managers(
-        root: &Path,
-    ) -> anyhow::Result<Vec<DetectedPackageManager>> {
+    fn detect_package_managers(root: &Path) -> anyhow::Result<Vec<DetectedPackageManager>> {
         let mut managers = Vec::new();
 
         let lock_files = [
@@ -513,12 +515,9 @@ impl RepositoryScanner {
         if root.join("package.json").exists() {
             if let Ok(content) = fs::read_to_string(root.join("package.json")) {
                 if content.contains("react") {
-                    let has_js = languages.iter().any(|l| {
-                        matches!(
-                            l.language,
-                            Language::JavaScript | Language::TypeScript
-                        )
-                    });
+                    let has_js = languages
+                        .iter()
+                        .any(|l| matches!(l.language, Language::JavaScript | Language::TypeScript));
                     if has_js {
                         frameworks.push(DetectedFramework {
                             name: "React".to_string(),
@@ -549,12 +548,9 @@ impl RepositoryScanner {
         if root.join("package.json").exists() {
             if let Ok(content) = fs::read_to_string(root.join("package.json")) {
                 if content.contains("express") {
-                    let has_js = languages.iter().any(|l| {
-                        matches!(
-                            l.language,
-                            Language::JavaScript | Language::TypeScript
-                        )
-                    });
+                    let has_js = languages
+                        .iter()
+                        .any(|l| matches!(l.language, Language::JavaScript | Language::TypeScript));
                     if has_js {
                         frameworks.push(DetectedFramework {
                             name: "Express".to_string(),
@@ -611,14 +607,16 @@ impl RepositoryScanner {
             }
         }
 
-        entry_points.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+        entry_points.sort_by(|a, b| {
+            b.confidence
+                .partial_cmp(&a.confidence)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         Ok(entry_points)
     }
 
     /// Build a dependency graph from source file import analysis.
-    fn build_dependency_graph(
-        source_files: &[PathBuf],
-    ) -> anyhow::Result<Vec<DependencyEdge>> {
+    fn build_dependency_graph(source_files: &[PathBuf]) -> anyhow::Result<Vec<DependencyEdge>> {
         let mut edges = Vec::new();
 
         for file in source_files {
@@ -679,11 +677,8 @@ mod tests {
 
     #[test]
     fn detected_language_creation() {
-        let lang = DetectedLanguage::high_confidence(
-            Language::Python,
-            vec!["src/main.py".to_string()],
-            1,
-        );
+        let lang =
+            DetectedLanguage::high_confidence(Language::Python, vec!["src/main.py".to_string()], 1);
         assert_eq!(lang.language, Language::Python);
         assert_eq!(lang.confidence, 0.9);
         assert_eq!(lang.file_count, 1);

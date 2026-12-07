@@ -170,7 +170,10 @@ pub fn multimode(values: &[TarvosVal]) -> anyhow::Result<TarvosVal, String> {
     Ok(TarvosVal::List(Rc::new(RefCell::new(result))))
 }
 
-pub fn median_grouped(values: &[TarvosVal], interval: Option<f64>) -> anyhow::Result<TarvosVal, String> {
+pub fn median_grouped(
+    values: &[TarvosVal],
+    interval: Option<f64>,
+) -> anyhow::Result<TarvosVal, String> {
     let floats = sorted_floats(values)?;
     if floats.is_empty() {
         return Err("StatisticsError: median of empty data".to_string());
@@ -181,10 +184,16 @@ pub fn median_grouped(values: &[TarvosVal], interval: Option<f64>) -> anyhow::Re
     let l = x - interval / 2.0;
     let cf_less = floats.iter().filter(|&&v| v < x).count();
     let cf_equal = floats.iter().filter(|&&v| v == x).count();
-    Ok(TarvosVal::Float(l + interval * (n / 2 - cf_less) as f64 / cf_equal as f64))
+    Ok(TarvosVal::Float(
+        l + interval * (n / 2 - cf_less) as f64 / cf_equal as f64,
+    ))
 }
 
-pub fn quantiles(values: &[TarvosVal], n: Option<usize>, method: Option<&str>) -> anyhow::Result<TarvosVal, String> {
+pub fn quantiles(
+    values: &[TarvosVal],
+    n: Option<usize>,
+    method: Option<&str>,
+) -> anyhow::Result<TarvosVal, String> {
     let floats = sorted_floats(values)?;
     if floats.is_empty() {
         return Err("StatisticsError: quantiles of empty data".to_string());
@@ -192,21 +201,26 @@ pub fn quantiles(values: &[TarvosVal], n: Option<usize>, method: Option<&str>) -
     let n = n.unwrap_or(4);
     let method = method.unwrap_or("exclusive");
     let result: Vec<f64> = match method {
-        "exclusive" => {
-            (1..n).map(|i| {
+        "exclusive" => (1..n)
+            .map(|i| {
                 let rank = i as f64 / (n + 1) as f64;
                 let h = rank * (floats.len() + 1) as f64;
                 interpolate(&floats, h)
-            }).collect()
-        }
-        "inclusive" => {
-            (1..n).map(|i| {
+            })
+            .collect(),
+        "inclusive" => (1..n)
+            .map(|i| {
                 let rank = i as f64 / n as f64;
                 let h = rank * (floats.len() - 1) as f64 + 1.0;
                 interpolate(&floats, h)
-            }).collect()
+            })
+            .collect(),
+        _ => {
+            return Err(format!(
+                "StatisticsError: unknown quantiles method '{}'",
+                method
+            ))
         }
-        _ => return Err(format!("StatisticsError: unknown quantiles method '{}'", method)),
     };
     let result: Vec<TarvosVal> = result.into_iter().map(TarvosVal::Float).collect();
     Ok(TarvosVal::List(Rc::new(RefCell::new(result))))
@@ -225,7 +239,10 @@ fn interpolate(sorted: &[f64], h: f64) -> f64 {
     sorted[lo - 1] + frac * (sorted[hi - 1] - sorted[lo - 1])
 }
 
-pub fn covariance(values1: &[TarvosVal], values2: &[TarvosVal]) -> anyhow::Result<TarvosVal, String> {
+pub fn covariance(
+    values1: &[TarvosVal],
+    values2: &[TarvosVal],
+) -> anyhow::Result<TarvosVal, String> {
     let x = as_floats(values1)?;
     let y = as_floats(values2)?;
     if x.len() != y.len() {
@@ -236,11 +253,18 @@ pub fn covariance(values1: &[TarvosVal], values2: &[TarvosVal]) -> anyhow::Resul
     }
     let mean_x = x.iter().sum::<f64>() / x.len() as f64;
     let mean_y = y.iter().sum::<f64>() / y.len() as f64;
-    let sum: f64 = x.iter().zip(y.iter()).map(|(a, b)| (a - mean_x) * (b - mean_y)).sum();
+    let sum: f64 = x
+        .iter()
+        .zip(y.iter())
+        .map(|(a, b)| (a - mean_x) * (b - mean_y))
+        .sum();
     Ok(TarvosVal::Float(sum / (x.len() - 1) as f64))
 }
 
-pub fn correlation(values1: &[TarvosVal], values2: &[TarvosVal]) -> anyhow::Result<TarvosVal, String> {
+pub fn correlation(
+    values1: &[TarvosVal],
+    values2: &[TarvosVal],
+) -> anyhow::Result<TarvosVal, String> {
     let x = as_floats(values1)?;
     let y = as_floats(values2)?;
     if x.len() != y.len() {
@@ -251,23 +275,35 @@ pub fn correlation(values1: &[TarvosVal], values2: &[TarvosVal]) -> anyhow::Resu
     }
     let mean_x = x.iter().sum::<f64>() / x.len() as f64;
     let mean_y = y.iter().sum::<f64>() / y.len() as f64;
-    let std_x: f64 = (x.iter().map(|a| (a - mean_x).powi(2)).sum::<f64>() / (x.len() - 1) as f64).sqrt();
-    let std_y: f64 = (y.iter().map(|b| (b - mean_y).powi(2)).sum::<f64>() / (y.len() - 1) as f64).sqrt();
+    let std_x: f64 =
+        (x.iter().map(|a| (a - mean_x).powi(2)).sum::<f64>() / (x.len() - 1) as f64).sqrt();
+    let std_y: f64 =
+        (y.iter().map(|b| (b - mean_y).powi(2)).sum::<f64>() / (y.len() - 1) as f64).sqrt();
     if std_x == 0.0 || std_y == 0.0 {
         return Ok(TarvosVal::Float(0.0));
     }
-    let cov: f64 = x.iter().zip(y.iter()).map(|(a, b)| (a - mean_x) * (b - mean_y)).sum::<f64>() / (x.len() - 1) as f64;
+    let cov: f64 = x
+        .iter()
+        .zip(y.iter())
+        .map(|(a, b)| (a - mean_x) * (b - mean_y))
+        .sum::<f64>()
+        / (x.len() - 1) as f64;
     Ok(TarvosVal::Float(cov / (std_x * std_y)))
 }
 
-pub fn linear_regression(values1: &[TarvosVal], values2: &[TarvosVal]) -> anyhow::Result<(f64, f64), String> {
+pub fn linear_regression(
+    values1: &[TarvosVal],
+    values2: &[TarvosVal],
+) -> anyhow::Result<(f64, f64), String> {
     let x = as_floats(values1)?;
     let y = as_floats(values2)?;
     if x.len() != y.len() {
         return Err("StatisticsError: linear regression requires equal-length data".to_string());
     }
     if x.len() < 2 {
-        return Err("StatisticsError: linear regression requires at least two data points".to_string());
+        return Err(
+            "StatisticsError: linear regression requires at least two data points".to_string(),
+        );
     }
     let n = x.len() as f64;
     let sum_x: f64 = x.iter().sum();

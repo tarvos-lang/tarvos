@@ -56,10 +56,7 @@ pub trait LanguagePlugin: Send + Sync {
 
     /// Whether this plugin can parse a file at the given path.
     fn can_parse(&self, path: &Path) -> bool {
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         self.file_extensions().iter().any(|e| *e == ext)
     }
 
@@ -243,11 +240,7 @@ impl PluginRegistry {
     }
 
     /// Parse source using the registered plugin for the source's language.
-    pub fn parse_with_plugin(
-        &self,
-        language: Language,
-        source: &str,
-    ) -> Result<ParsedAst> {
+    pub fn parse_with_plugin(&self, language: Language, source: &str) -> Result<ParsedAst> {
         let plugin = self
             .plugin(language)
             .ok_or_else(|| anyhow::anyhow!("no plugin registered for language {language}"))?;
@@ -255,11 +248,7 @@ impl PluginRegistry {
     }
 
     /// Lower a parsed AST using the registered plugin for the language.
-    pub fn lower_with_plugin(
-        &self,
-        language: Language,
-        ast: ParsedAst,
-    ) -> Result<Module> {
+    pub fn lower_with_plugin(&self, language: Language, ast: ParsedAst) -> Result<Module> {
         let plugin = self
             .plugin(language)
             .ok_or_else(|| anyhow::anyhow!("no plugin registered for language {language}"))?;
@@ -267,16 +256,10 @@ impl PluginRegistry {
     }
 
     /// Generate target source using the registered generator for the language.
-    pub fn generate_with_plugin(
-        &self,
-        language: Language,
-        module: &Module,
-    ) -> Result<String> {
-        let generator = self
-            .generator(language)
-            .ok_or_else(|| {
-                anyhow::anyhow!("no source generator registered for language {language}")
-            })?;
+    pub fn generate_with_plugin(&self, language: Language, module: &Module) -> Result<String> {
+        let generator = self.generator(language).ok_or_else(|| {
+            anyhow::anyhow!("no source generator registered for language {language}")
+        })?;
         generator.generate(module)
     }
 }
@@ -317,9 +300,7 @@ mod tests {
         }
 
         fn lower(&self, _ast: ParsedAst) -> Result<Module> {
-            Ok(Module {
-                statements: vec![],
-            })
+            Ok(Module { statements: vec![] })
         }
     }
 
@@ -366,10 +347,14 @@ mod tests {
     #[test]
     fn generator_register_and_lookup() {
         let mut reg = PluginRegistry::new();
-        let inserted = reg.register_generator(Box::new(MockGenerator { lang: Language::Python }));
+        let inserted = reg.register_generator(Box::new(MockGenerator {
+            lang: Language::Python,
+        }));
         assert!(inserted);
 
-        let overwritten = reg.register_generator(Box::new(MockGenerator { lang: Language::Python }));
+        let overwritten = reg.register_generator(Box::new(MockGenerator {
+            lang: Language::Python,
+        }));
         assert!(!overwritten);
 
         let gen = reg.generator(Language::Python).unwrap();
@@ -381,7 +366,9 @@ mod tests {
     fn registry_languages_sorted() {
         let mut reg = PluginRegistry::new();
         reg.register_plugin(Box::new(MockPlugin { lang: Language::Go }));
-        reg.register_plugin(Box::new(MockPlugin { lang: Language::Python }));
+        reg.register_plugin(Box::new(MockPlugin {
+            lang: Language::Python,
+        }));
         reg.register_plugin(Box::new(MockPlugin { lang: Language::C }));
 
         let langs = reg.languages();
@@ -391,7 +378,9 @@ mod tests {
     #[test]
     fn parse_with_plugin() {
         let mut reg = PluginRegistry::new();
-        reg.register_plugin(Box::new(MockPlugin { lang: Language::Python }));
+        reg.register_plugin(Box::new(MockPlugin {
+            lang: Language::Python,
+        }));
 
         let ast = reg.parse_with_plugin(Language::Python, "x = 1").unwrap();
         assert_eq!(ast.language, Language::Python);
@@ -411,7 +400,9 @@ mod tests {
 
     #[test]
     fn can_parse_by_extension() {
-        let plugin = MockPlugin { lang: Language::Python };
+        let plugin = MockPlugin {
+            lang: Language::Python,
+        };
         // MockPlugin has extensions ["mock"], so "script.mock" matches.
         assert!(plugin.can_parse(Path::new("script.mock")));
         assert!(!plugin.can_parse(Path::new("script.py")));
@@ -422,7 +413,9 @@ mod tests {
     #[test]
     fn generate_with_plugin() {
         let mut reg = PluginRegistry::new();
-        reg.register_generator(Box::new(MockGenerator { lang: Language::Python }));
+        reg.register_generator(Box::new(MockGenerator {
+            lang: Language::Python,
+        }));
 
         let module = Module { statements: vec![] };
         let output = reg.generate_with_plugin(Language::Python, &module).unwrap();
@@ -431,12 +424,11 @@ mod tests {
 
     #[test]
     fn plugin_capabilities_default() {
-        let plugin = MockPlugin { lang: Language::Python };
+        let plugin = MockPlugin {
+            lang: Language::Python,
+        };
         let caps = plugin.capabilities();
         assert_eq!(caps.len(), 3);
-        assert!(caps.contains(&(
-            Capability::Parsing,
-            CompatibilityLevel::Planned
-        )));
+        assert!(caps.contains(&(Capability::Parsing, CompatibilityLevel::Planned)));
     }
 }

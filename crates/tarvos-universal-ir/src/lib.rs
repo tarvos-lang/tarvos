@@ -93,7 +93,8 @@ pub trait LanguageAwareIR: Send + Sync {
 }
 
 /// Boxed language-aware IR with concrete associated types.
-pub type BoxedLanguageAwareIR = Box<dyn LanguageAwareIR<Node = SemanticNode, Statement = SemanticStatement>>;
+pub type BoxedLanguageAwareIR =
+    Box<dyn LanguageAwareIR<Node = SemanticNode, Statement = SemanticStatement>>;
 
 // ============================================================================
 // UniversalSemanticIR
@@ -364,11 +365,7 @@ pub trait ProjectIR: Send + Sync {
 
     /// All languages used in the project.
     fn languages(&self) -> Vec<Language> {
-        let mut langs: Vec<Language> = self
-            .modules()
-            .iter()
-            .map(|m| m.language)
-            .collect();
+        let mut langs: Vec<Language> = self.modules().iter().map(|m| m.language).collect();
         langs.sort();
         langs.dedup();
         langs

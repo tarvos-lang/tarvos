@@ -440,7 +440,10 @@ mod tests {
         assert_eq!(Language::Python.name(), "Python");
         assert_eq!(Language::Python.extensions(), &["py", "pyi"]);
         assert_eq!(Language::Cpp.name(), "C++");
-        assert_eq!(Language::Cpp.extensions(), &["cpp", "cc", "cxx", "hpp", "hxx"]);
+        assert_eq!(
+            Language::Cpp.extensions(),
+            &["cpp", "cc", "cxx", "hpp", "hxx"]
+        );
         assert_eq!(Language::CSharp.name(), "C#");
         assert_eq!(Language::R.name(), "R");
     }
@@ -537,13 +540,25 @@ mod tests {
     #[test]
     fn languages_with_capability() {
         let mut reg = LanguageRegistry::new();
-        reg.set_capability_level(Language::Python, Capability::Parsing, CompatibilityLevel::Verified, None);
-        reg.set_capability_level(Language::Go, Capability::Parsing, CompatibilityLevel::Planned, None);
+        reg.set_capability_level(
+            Language::Python,
+            Capability::Parsing,
+            CompatibilityLevel::Verified,
+            None,
+        );
+        reg.set_capability_level(
+            Language::Go,
+            Capability::Parsing,
+            CompatibilityLevel::Planned,
+            None,
+        );
 
-        let verified = reg.languages_with_capability(Capability::Parsing, CompatibilityLevel::Verified);
+        let verified =
+            reg.languages_with_capability(Capability::Parsing, CompatibilityLevel::Verified);
         assert_eq!(verified, vec![Language::Python]);
 
-        let planned_or_better = reg.languages_with_capability(Capability::Parsing, CompatibilityLevel::Planned);
+        let planned_or_better =
+            reg.languages_with_capability(Capability::Parsing, CompatibilityLevel::Planned);
         assert_eq!(planned_or_better, vec![Language::Go, Language::Python]);
     }
 

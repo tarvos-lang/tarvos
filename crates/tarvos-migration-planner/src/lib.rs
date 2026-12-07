@@ -361,7 +361,8 @@ impl MigrationPlanner {
         for detected in &report.languages {
             plan.capability_gaps.push(CapabilityGap {
                 capability: Capability::IrGeneration,
-                source_level: compatibility.capability_level(detected.language, Capability::IrGeneration),
+                source_level: compatibility
+                    .capability_level(detected.language, Capability::IrGeneration),
                 target_level: compatibility.capability_level(target, Capability::IrGeneration),
                 gap_description: format!(
                     "Detected {} ({:.0}% confidence, {} files)",
@@ -400,15 +401,11 @@ impl MigrationPlanner {
             (CompatibilityLevel::None, CompatibilityLevel::Verified) => {
                 RiskClassification::Critical
             }
-            (CompatibilityLevel::None, CompatibilityLevel::Compatible) => {
-                RiskClassification::High
-            }
+            (CompatibilityLevel::None, CompatibilityLevel::Compatible) => RiskClassification::High,
             (CompatibilityLevel::None, CompatibilityLevel::PartiallyVerified) => {
                 RiskClassification::High
             }
-            (CompatibilityLevel::None, CompatibilityLevel::Planned) => {
-                RiskClassification::Medium
-            }
+            (CompatibilityLevel::None, CompatibilityLevel::Planned) => RiskClassification::Medium,
             (CompatibilityLevel::Planned, CompatibilityLevel::Verified) => {
                 RiskClassification::Medium
             }
@@ -444,7 +441,9 @@ impl MigrationPlanner {
                 format!("step-{}", step_counter),
                 format!(
                     "Transform {} from {:?} to {:?}",
-                    gap.capability.description(), gap.source_level, gap.target_level
+                    gap.capability.description(),
+                    gap.source_level,
+                    gap.target_level
                 ),
                 gap.capability,
                 vec![format!(
@@ -459,7 +458,9 @@ impl MigrationPlanner {
                 )],
                 vec![format!(
                     "Assuming {} semantics are compatible between {} and {}",
-                    gap.capability.description(), source, target
+                    gap.capability.description(),
+                    source,
+                    target
                 )],
                 gap.risk,
                 automatic,
@@ -579,10 +580,7 @@ impl MigrationPlanner {
             {
                 checkpoints.push(ApprovalCheckpoint::new(
                     format!("checkpoint-{}", step.id),
-                    format!(
-                        "High-risk transformation: {}",
-                        step.description
-                    ),
+                    format!("High-risk transformation: {}", step.description),
                     step.id.clone(),
                     step.risk,
                 ));
@@ -682,11 +680,7 @@ mod tests {
 
     #[test]
     fn transformation_plan_new() {
-        let plan = TransformationPlan::new(
-            "plan-1".to_string(),
-            Language::Python,
-            Language::Go,
-        );
+        let plan = TransformationPlan::new("plan-1".to_string(), Language::Python, Language::Go);
         assert_eq!(plan.id, "plan-1");
         assert_eq!(plan.source_language, Language::Python);
         assert_eq!(plan.target_language, Language::Go);
@@ -698,11 +692,8 @@ mod tests {
 
     #[test]
     fn transformation_plan_add_step() {
-        let mut plan = TransformationPlan::new(
-            "plan-1".to_string(),
-            Language::Python,
-            Language::Go,
-        );
+        let mut plan =
+            TransformationPlan::new("plan-1".to_string(), Language::Python, Language::Go);
 
         let step = TransformationStep::new(
             "step-1".to_string(),
@@ -725,11 +716,8 @@ mod tests {
 
     #[test]
     fn transformation_plan_blocking_and_manual_steps() {
-        let mut plan = TransformationPlan::new(
-            "plan-1".to_string(),
-            Language::Python,
-            Language::Go,
-        );
+        let mut plan =
+            TransformationPlan::new("plan-1".to_string(), Language::Python, Language::Go);
 
         plan.add_step(TransformationStep::new(
             "step-1".to_string(),
@@ -773,11 +761,8 @@ mod tests {
 
     #[test]
     fn transformation_plan_summary() {
-        let mut plan = TransformationPlan::new(
-            "plan-1".to_string(),
-            Language::Python,
-            Language::Go,
-        );
+        let mut plan =
+            TransformationPlan::new("plan-1".to_string(), Language::Python, Language::Go);
         plan.add_step(TransformationStep::new(
             "step-1".to_string(),
             "test".to_string(),
@@ -855,10 +840,7 @@ mod tests {
     #[test]
     fn gap_risk_none_to_verified() {
         assert_eq!(
-            MigrationPlanner::gap_risk(
-                CompatibilityLevel::None,
-                CompatibilityLevel::Verified
-            ),
+            MigrationPlanner::gap_risk(CompatibilityLevel::None, CompatibilityLevel::Verified),
             RiskClassification::Critical
         );
     }
@@ -866,10 +848,7 @@ mod tests {
     #[test]
     fn gap_risk_none_to_compatible() {
         assert_eq!(
-            MigrationPlanner::gap_risk(
-                CompatibilityLevel::None,
-                CompatibilityLevel::Compatible
-            ),
+            MigrationPlanner::gap_risk(CompatibilityLevel::None, CompatibilityLevel::Compatible),
             RiskClassification::High
         );
     }
@@ -877,10 +856,7 @@ mod tests {
     #[test]
     fn gap_risk_planned_to_compatible() {
         assert_eq!(
-            MigrationPlanner::gap_risk(
-                CompatibilityLevel::Planned,
-                CompatibilityLevel::Compatible
-            ),
+            MigrationPlanner::gap_risk(CompatibilityLevel::Planned, CompatibilityLevel::Compatible),
             RiskClassification::Low
         );
     }
@@ -905,7 +881,9 @@ mod tests {
 mod tests_unsupported {
     use super::*;
     use tarvos_compatibility::CompatibilityReporter;
-    use tarvos_project_intelligence::{DependencyEdge, DependencyKind, DetectedLanguage, ProjectAnalysisReport};
+    use tarvos_project_intelligence::{
+        DependencyEdge, DependencyKind, DetectedLanguage, ProjectAnalysisReport,
+    };
 
     #[test]
     fn unsupported_feature_creation() {
@@ -1041,18 +1019,11 @@ mod tests_unsupported {
             Capability::Parsing,
             CompatibilityLevel::Verified,
         );
-        reporter.set_capability_level(
-            Language::Go,
-            Capability::Parsing,
-            CompatibilityLevel::None,
-        );
+        reporter.set_capability_level(Language::Go, Capability::Parsing, CompatibilityLevel::None);
 
         let planner = MigrationPlanner::new();
-        let unsupported = planner.detect_unsupported_features(
-            Language::Python,
-            Language::Go,
-            &reporter,
-        );
+        let unsupported =
+            planner.detect_unsupported_features(Language::Python, Language::Go, &reporter);
 
         assert!(!unsupported.is_empty());
         let parsing_feature = unsupported
@@ -1078,22 +1049,18 @@ mod tests_unsupported {
         );
 
         let planner = MigrationPlanner::new();
-        let unsupported = planner.detect_unsupported_features(
-            Language::Python,
-            Language::Go,
-            &reporter,
-        );
+        let unsupported =
+            planner.detect_unsupported_features(Language::Python, Language::Go, &reporter);
 
-        assert!(!unsupported.iter().any(|f| f.capability == Capability::Parsing));
+        assert!(!unsupported
+            .iter()
+            .any(|f| f.capability == Capability::Parsing));
     }
 
     #[test]
     fn create_approval_checkpoints_high_risk() {
-        let mut plan = TransformationPlan::new(
-            "plan-1".to_string(),
-            Language::Python,
-            Language::Go,
-        );
+        let mut plan =
+            TransformationPlan::new("plan-1".to_string(), Language::Python, Language::Go);
         plan.add_step(TransformationStep::new(
             "step-1".to_string(),
             "Transform code generation".to_string(),
@@ -1127,11 +1094,8 @@ mod tests_unsupported {
 
     #[test]
     fn create_approval_checkpoints_medium_risk() {
-        let mut plan = TransformationPlan::new(
-            "plan-1".to_string(),
-            Language::Python,
-            Language::Go,
-        );
+        let mut plan =
+            TransformationPlan::new("plan-1".to_string(), Language::Python, Language::Go);
         plan.add_step(TransformationStep::new(
             "step-1".to_string(),
             "Transform type analysis".to_string(),
@@ -1176,8 +1140,13 @@ mod tests_unsupported {
             RiskClassification::Low,
         );
 
-        assert!(MigrationPlanner::all_checkpoints_resolved(&[approved.clone(), bypassed.clone()]));
-        assert!(!MigrationPlanner::all_checkpoints_resolved(&[approved, pending]));
+        assert!(MigrationPlanner::all_checkpoints_resolved(&[
+            approved.clone(),
+            bypassed.clone()
+        ]));
+        assert!(!MigrationPlanner::all_checkpoints_resolved(&[
+            approved, pending
+        ]));
     }
 
     #[test]
@@ -1197,14 +1166,12 @@ mod tests_unsupported {
             build_systems: Vec::new(),
             package_managers: Vec::new(),
             entry_points: Vec::new(),
-            dependencies: vec![
-                DependencyEdge {
-                    from: "main".to_string(),
-                    to: "utils".to_string(),
-                    kind: DependencyKind::Import,
-                    evidence: vec!["import utils".to_string()],
-                },
-            ],
+            dependencies: vec![DependencyEdge {
+                from: "main".to_string(),
+                to: "utils".to_string(),
+                kind: DependencyKind::Import,
+                evidence: vec!["import utils".to_string()],
+            }],
             total_files: 10,
             analyzed_at: "2026-01-01T00:00:00Z".to_string(),
             warnings: Vec::new(),
@@ -1278,7 +1245,6 @@ mod tests_unsupported {
     }
 }
 
-
 // ============================================================================
 // Unsupported feature detection uses tarvos_compatibility::UnsupportedFeature
 // ============================================================================
@@ -1348,12 +1314,7 @@ pub struct ApprovalCheckpoint {
 
 impl ApprovalCheckpoint {
     /// Create a new pending approval checkpoint.
-    pub fn new(
-        id: String,
-        description: String,
-        step_id: String,
-        risk: RiskClassification,
-    ) -> Self {
+    pub fn new(id: String, description: String, step_id: String, risk: RiskClassification) -> Self {
         Self {
             id,
             description,
@@ -1369,14 +1330,16 @@ impl ApprovalCheckpoint {
     /// Approve the checkpoint.
     pub fn approve(&mut self, notes: Option<String>) {
         self.status = MigrationGateStatus::Approved;
-        self.resolved_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        self.resolved_at =
+            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         self.reviewer_notes = notes;
     }
 
     /// Reject the checkpoint.
     pub fn reject(&mut self, notes: Option<String>) {
         self.status = MigrationGateStatus::Rejected;
-        self.resolved_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        self.resolved_at =
+            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         self.reviewer_notes = notes;
     }
 
@@ -1384,7 +1347,8 @@ impl ApprovalCheckpoint {
     pub fn bypass(&mut self) {
         if self.risk == RiskClassification::Low {
             self.status = MigrationGateStatus::Bypassed;
-            self.resolved_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+            self.resolved_at =
+                Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         }
     }
 
