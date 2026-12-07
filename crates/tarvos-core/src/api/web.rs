@@ -284,7 +284,7 @@ pub fn detect_project_framework(files: &[ProjectFile]) -> FrameworkDetection {
         );
         let better = best
             .as_ref()
-            .map_or(true, |b| detection.confidence > b.confidence);
+            .is_none_or(|b| detection.confidence > b.confidence);
         if better {
             best = Some(detection);
         }
@@ -709,7 +709,7 @@ async fn start_web_app(
                     "--app".into(),
                     format!("{}:{}", stem, app_var),
                     "--host".into(),
-                    host.clone().into(),
+                    host.clone(),
                     "--port".into(),
                     port.to_string(),
                 ],
@@ -728,7 +728,7 @@ async fn start_web_app(
                     "uvicorn".into(),
                     format!("{}:{}", stem, app_variable),
                     "--host".into(),
-                    host.clone().into(),
+                    host.clone(),
                     "--port".into(),
                     port.to_string(),
                 ],

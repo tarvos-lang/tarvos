@@ -49,7 +49,7 @@ pub fn harmonic_mean(values: &[TarvosVal]) -> anyhow::Result<TarvosVal, String> 
     if floats.is_empty() {
         return Err("StatisticsError: harmonic mean of empty data".to_string());
     }
-    if floats.iter().any(|&x| x == 0.0) {
+    if floats.contains(&0.0) {
         return Err("StatisticsError: harmonic mean requires non-zero data".to_string());
     }
     let reciprocal_sum: f64 = floats.iter().map(|x| 1.0 / x).sum();

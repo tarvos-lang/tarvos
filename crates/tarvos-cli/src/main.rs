@@ -2026,6 +2026,7 @@ pub(crate) fn python_mode(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn serve_command(
     port: u16,
     host: String,
@@ -2181,7 +2182,7 @@ pub(crate) fn serve_command(
 
         // Verify WASM magic header
         assert!(
-            wasm_bytes.len() >= 4 && &wasm_bytes[0..4] == [0x00, 0x61, 0x73, 0x6d],
+            wasm_bytes.len() >= 4 && wasm_bytes[0..4] == [0x00, 0x61, 0x73, 0x6d],
             "invalid WASM magic header"
         );
 
@@ -2706,7 +2707,7 @@ fn tarvos_cache_dir() -> Result<PathBuf> {
 
 fn build_web_command(
     framework: &WebFramework,
-    app_path: &std::path::PathBuf,
+    app_path: &std::path::Path,
     app_var: &str,
     host: &str,
     port: u16,
@@ -2715,7 +2716,7 @@ fn build_web_command(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("app")
-        .replace(|c: char| c == '/' || c == '\\', "_");
+        .replace(['/', '\\'], "_");
 
     let entry = format!("{}:{}", module, app_var);
     let mut env_vars = vec![("PYTHONUNBUFFERED".to_string(), "1".to_string())];
@@ -3625,6 +3626,7 @@ pub(crate) fn benchmark_mode(args: &[String]) -> Result<()> {
 ///    checkout still finds the repository it was shipped with.
 /// 4. The build-time path, used only when it still exists, which keeps a
 ///    source build working from an unusual layout.
+///
 /// Walk up from `start` to find the repository root: the first ancestor that
 /// contains a `benchmarks/run_benchmarks.py` marker file.
 ///

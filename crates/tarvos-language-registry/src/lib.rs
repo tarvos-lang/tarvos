@@ -248,19 +248,10 @@ pub struct LanguageInfo {
 /// Languages are registered with their file extensions and availability
 /// flags. Capabilities are tracked per (language, capability) pair with a
 /// compatibility level for honest, evidence-based reporting.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LanguageRegistry {
     languages: HashMap<Language, LanguageInfo>,
     capabilities: HashMap<(Language, Capability), CompatibilityLevel>,
-}
-
-impl Default for LanguageRegistry {
-    fn default() -> Self {
-        Self {
-            languages: HashMap::new(),
-            capabilities: HashMap::new(),
-        }
-    }
 }
 
 impl LanguageRegistry {

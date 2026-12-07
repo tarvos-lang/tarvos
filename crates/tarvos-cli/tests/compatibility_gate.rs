@@ -168,8 +168,7 @@ fn assert_native_exception_matches_python(project: &Path, source: &str, kind: &s
     let last_line = |stderr: &[u8]| {
         String::from_utf8_lossy(stderr)
             .lines()
-            .filter(|line| !line.is_empty())
-            .last()
+            .rfind(|line| !line.is_empty())
             .unwrap_or_default()
             .trim_end_matches('\r')
             .to_string()

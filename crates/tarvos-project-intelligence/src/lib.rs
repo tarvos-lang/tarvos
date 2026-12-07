@@ -323,10 +323,8 @@ impl RepositoryScanner {
                     continue;
                 }
                 Self::collect_source_files(&path, files)?;
-            } else if path.is_file() {
-                if Self::is_source_file(&path) {
-                    files.push(path);
-                }
+            } else if path.is_file() && Self::is_source_file(&path) {
+                files.push(path);
             }
         }
         files.sort();
@@ -651,13 +649,11 @@ impl RepositoryScanner {
 
     /// Extract the imported module name from a Python import line.
     fn extract_python_import(line: &str) -> Option<String> {
-        if line.starts_with("import ") {
-            let rest = &line[7..];
+        if let Some(rest) = line.strip_prefix("import ") {
             let target = rest.split(',').next()?.trim();
             let target = target.split(" as ").next()?.trim();
             Some(target.split('.').next()?.to_string())
-        } else if line.starts_with("from ") {
-            let rest = &line[5..];
+        } else if let Some(rest) = line.strip_prefix("from ") {
             let target = rest.split(" import ").next()?.trim();
             Some(target.split('.').next()?.to_string())
         } else {

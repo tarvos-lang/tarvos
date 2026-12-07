@@ -1818,7 +1818,7 @@ impl Optimizer {
         for stmt in stmts {
             match stmt {
                 Stmt::Let { name, ty, value } => {
-                    let new_val = Self::cse_substitute(value, &env)?;
+                    let new_val = Self::cse_substitute(value)?;
                     let val_key = Self::value_key(&new_val);
                     Self::forget_cse_name(&mut env, name);
                     if Self::is_pure_value(&new_val) {
@@ -1841,7 +1841,7 @@ impl Optimizer {
                     });
                 }
                 Stmt::Assign { name, value } => {
-                    let new_val = Self::cse_substitute(value, &env)?;
+                    let new_val = Self::cse_substitute(value)?;
                     let val_key = Self::value_key(&new_val);
                     Self::forget_cse_name(&mut env, name);
                     if Self::is_pure_value(&new_val) {
@@ -1911,7 +1911,7 @@ impl Optimizer {
         }
     }
 
-    fn cse_substitute(value: &Value, env: &HashMap<String, String>) -> Result<Value> {
+    fn cse_substitute(value: &Value) -> Result<Value> {
         match value {
             Value::Binary {
                 left,
@@ -1919,14 +1919,14 @@ impl Optimizer {
                 right,
                 ty,
             } => Ok(Value::Binary {
-                left: Box::new(Self::cse_substitute(left, env)?),
+                left: Box::new(Self::cse_substitute(left)?),
                 op: *op,
-                right: Box::new(Self::cse_substitute(right, env)?),
+                right: Box::new(Self::cse_substitute(right)?),
                 ty: ty.clone(),
             }),
             Value::Unary { op, operand, ty } => Ok(Value::Unary {
                 op: *op,
-                operand: Box::new(Self::cse_substitute(operand, env)?),
+                operand: Box::new(Self::cse_substitute(operand)?),
                 ty: ty.clone(),
             }),
             Value::Index {
@@ -1935,8 +1935,8 @@ impl Optimizer {
                 element_type,
                 container_type,
             } => Ok(Value::Index {
-                container: Box::new(Self::cse_substitute(container, env)?),
-                index: Box::new(Self::cse_substitute(index, env)?),
+                container: Box::new(Self::cse_substitute(container)?),
+                index: Box::new(Self::cse_substitute(index)?),
                 element_type: element_type.clone(),
                 container_type: container_type.clone(),
             }),
@@ -1977,8 +1977,8 @@ impl Optimizer {
                     });
                 }
                 Stmt::If { test, body, orelse } => {
-                    let new_body = Self::sr_block(&body)?;
-                    let new_orelse = Self::sr_block(&orelse)?;
+                    let new_body = Self::sr_block(body)?;
+                    let new_orelse = Self::sr_block(orelse)?;
                     result.push(Stmt::If {
                         test: test.clone(),
                         body: new_body,
@@ -1991,7 +1991,7 @@ impl Optimizer {
                     iter_type,
                     body,
                 } => {
-                    let new_body = Self::sr_block(&body)?;
+                    let new_body = Self::sr_block(body)?;
                     result.push(Stmt::For {
                         target: target.clone(),
                         iter: iter.clone(),
@@ -2000,7 +2000,7 @@ impl Optimizer {
                     });
                 }
                 Stmt::While { test, body } => {
-                    let new_body = Self::sr_block(&body)?;
+                    let new_body = Self::sr_block(body)?;
                     result.push(Stmt::While {
                         test: test.clone(),
                         body: new_body,
@@ -2012,7 +2012,7 @@ impl Optimizer {
                     return_type,
                     body,
                 } => {
-                    let new_body = Self::sr_block(&body)?;
+                    let new_body = Self::sr_block(body)?;
                     result.push(Stmt::Function {
                         name: name.clone(),
                         params: params.clone(),

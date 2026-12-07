@@ -57,7 +57,7 @@ pub trait LanguagePlugin: Send + Sync {
     /// Whether this plugin can parse a file at the given path.
     fn can_parse(&self, path: &Path) -> bool {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        self.file_extensions().iter().any(|e| *e == ext)
+        self.file_extensions().contains(&ext)
     }
 
     /// Parse source code into a [`ParsedAst`].
@@ -126,6 +126,7 @@ pub trait IRAdapter: Send + Sync {
     fn to_tarvos_ir(&self, value: serde_json::Value) -> Result<Module>;
 
     /// Convert a Tarvos [`Module`] into a language-specific IR value.
+    #[allow(clippy::wrong_self_convention)]
     fn from_tarvos_ir(&self, module: &Module) -> Result<serde_json::Value>;
 }
 

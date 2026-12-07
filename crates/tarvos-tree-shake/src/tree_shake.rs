@@ -1,6 +1,7 @@
 //! Tree-shaken runtime codegen emitter.
 //! Only emits structs/functions actually referenced by user code.
 
+#[derive(Default)]
 pub struct UsageTracker {
     pub uses_val: bool,
     pub uses_list: bool,
@@ -10,21 +11,6 @@ pub struct UsageTracker {
     pub uses_eval: bool,
     pub uses_simd_kernel: bool,
     pub uses_thread_pool: bool,
-}
-
-impl Default for UsageTracker {
-    fn default() -> Self {
-        Self {
-            uses_val: false,
-            uses_list: false,
-            uses_dict: false,
-            uses_math: false,
-            uses_time: false,
-            uses_eval: false,
-            uses_simd_kernel: false,
-            uses_thread_pool: false,
-        }
-    }
 }
 
 /// Return a trivial Rust program that uses TarvosVal with a couple modules.

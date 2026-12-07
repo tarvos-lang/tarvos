@@ -303,66 +303,36 @@ impl Lowerer {
     }
 
     fn lower_assigned_names(body: &[tarvos_ast::Stmt]) -> HashSet<String> {
-        fn scan_expr(expr: &tarvos_ast::Expr, names: &mut HashSet<String>) {
-            match expr {
-                tarvos_ast::Expr::List { elements }
-                | tarvos_ast::Expr::Tuple { elements }
-                | tarvos_ast::Expr::Set { elements } => {
-                    for element in elements {
-                        scan_expr(element, names);
-                    }
-                }
-                tarvos_ast::Expr::Call { function, args, .. } => {
-                    scan_expr(function, names);
-                    for arg in args {
-                        scan_expr(arg, names);
-                    }
-                }
-                tarvos_ast::Expr::MethodCall { object, args, .. } => {
-                    scan_expr(object, names);
-                    for arg in args {
-                        scan_expr(arg, names);
-                    }
-                }
-                tarvos_ast::Expr::Binary { left, right, .. } => {
-                    scan_expr(left, names);
-                    scan_expr(right, names);
-                }
-                tarvos_ast::Expr::Subscript { value, index } => {
-                    scan_expr(value, names);
-                    scan_expr(index, names);
-                }
-                _ => {}
-            }
-        }
         fn scan(body: &[tarvos_ast::Stmt], names: &mut HashSet<String>) {
             for stmt in body {
                 match stmt {
-                    tarvos_ast::Stmt::Assign { target, value } => {
-                        if let tarvos_ast::Expr::Name { id } = target {
-                            names.insert(id.clone());
-                        }
-                        scan_expr(value, names);
+                    tarvos_ast::Stmt::Assign {
+                        target: tarvos_ast::Expr::Name { id },
+                        ..
+                    } => {
+                        names.insert(id.clone());
                     }
-                    tarvos_ast::Stmt::AnnAssign { target, value, .. } => {
-                        if let tarvos_ast::Expr::Name { id } = target {
-                            names.insert(id.clone());
-                        }
-                        if let Some(value) = value {
-                            scan_expr(value, names);
-                        }
+                    tarvos_ast::Stmt::AnnAssign {
+                        target: tarvos_ast::Expr::Name { id },
+                        ..
+                    } => {
+                        names.insert(id.clone());
                     }
-                    tarvos_ast::Stmt::AugAssign { target, value, .. } => {
-                        if let tarvos_ast::Expr::Name { id } = target {
-                            names.insert(id.clone());
-                        }
-                        scan_expr(value, names);
+                    tarvos_ast::Stmt::AugAssign {
+                        target: tarvos_ast::Expr::Name { id },
+                        ..
+                    } => {
+                        names.insert(id.clone());
                     }
-                    tarvos_ast::Stmt::For { target, iter, body } => {
-                        if let tarvos_ast::Expr::Name { id } = target {
-                            names.insert(id.clone());
-                        }
-                        scan_expr(iter, names);
+                    tarvos_ast::Stmt::For {
+                        target: tarvos_ast::Expr::Name { id },
+                        body,
+                        ..
+                    } => {
+                        names.insert(id.clone());
+                        scan(body, names);
+                    }
+                    tarvos_ast::Stmt::For { body, .. } => {
                         scan(body, names);
                     }
                     tarvos_ast::Stmt::If { body, orelse, .. } => {
@@ -444,11 +414,7 @@ impl Lowerer {
                         scan_expr(value, names);
                     }
                     tarvos_ast::Stmt::Expr { value } => scan_expr(value, names),
-                    tarvos_ast::Stmt::Return { value } => {
-                        if let Some(value) = value {
-                            scan_expr(value, names);
-                        }
-                    }
+                    tarvos_ast::Stmt::Return { value: Some(value) } => scan_expr(value, names),
                     tarvos_ast::Stmt::If { body, orelse, test } => {
                         scan_expr(test, names);
                         scan(body, names);

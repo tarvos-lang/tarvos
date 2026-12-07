@@ -71,13 +71,10 @@ fn parse_val(s: &str) -> Option<TarvosVal> {
         Some(TarvosVal::Int(i))
     } else if let Ok(f) = s.parse::<f64>() {
         Some(TarvosVal::Float(f))
-    } else if let Some(v) = s
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"').map(|s| s.to_string()))
-    {
-        Some(TarvosVal::Str(v))
     } else {
-        None
+        s.strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .map(|value| TarvosVal::Str(value.to_string()))
     }
 }
 

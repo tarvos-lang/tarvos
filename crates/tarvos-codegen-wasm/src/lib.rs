@@ -360,7 +360,7 @@ pub fn compile_to_wasm(module: &Module) -> Result<Vec<u8>> {
 
 pub fn compile_to_wat(module: &Module) -> Result<String> {
     let _ = module;
-    Ok(format!("(module\n  (export \"__tarvos_main\" (func 0)))\n"))
+    Ok("(module\n  (export \"__tarvos_main\" (func 0)))\n".to_string())
 }
 
 #[cfg(test)]

@@ -311,7 +311,7 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
         } => {
             let arg_exprs: Vec<String> = args
                 .iter()
-                .map(|a| value_to_cloud_rust(a))
+                .map(value_to_cloud_rust)
                 .collect::<Result<Vec<_>>>()?;
             Ok(format!(
                 "__tarvos_call(\"{}\", vec![{}])",
@@ -325,7 +325,7 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
         } => {
             let elem_exprs: Vec<String> = elements
                 .iter()
-                .map(|e| value_to_cloud_rust(e))
+                .map(value_to_cloud_rust)
                 .collect::<Result<Vec<_>>>()?;
             Ok(format!(
                 "__TarvosValue::List(vec![{}])",
@@ -335,7 +335,7 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
         Value::Tuple { elements, .. } => {
             let elem_exprs: Vec<String> = elements
                 .iter()
-                .map(|e| value_to_cloud_rust(e))
+                .map(value_to_cloud_rust)
                 .collect::<Result<Vec<_>>>()?;
             Ok(format!(
                 "__TarvosValue::List(vec![{}])",
@@ -391,7 +391,7 @@ fn value_to_cloud_rust(value: &Value) -> Result<String> {
             let object_expr = value_to_cloud_rust(object)?;
             let arg_exprs: Vec<String> = args
                 .iter()
-                .map(|a| value_to_cloud_rust(a))
+                .map(value_to_cloud_rust)
                 .collect::<Result<Vec<_>>>()?;
             Ok(format!(
                 "__tarvos_method_call(&{}, {:?}, vec![{}])",

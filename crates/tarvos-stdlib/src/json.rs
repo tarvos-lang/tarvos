@@ -171,7 +171,7 @@ fn parse_value(chars: &mut std::iter::Peekable<std::str::Chars>) -> Result<Tarvo
             Ok(TarvosVal::Bool(false))
         }
         Some('"') => parse_string(chars),
-        Some(c) if c.is_digit(10) || c == '-' => {
+        Some(c) if c.is_ascii_digit() || c == '-' => {
             let num_str = collect_number(chars, c);
             if let Ok(f) = num_str.parse::<f64>() {
                 Ok(TarvosVal::Float(f))
@@ -202,7 +202,7 @@ fn collect_number(chars: &mut std::iter::Peekable<std::str::Chars>, first: char)
     let mut s = String::new();
     s.push(first);
     while let Some(c) = chars.peek() {
-        if c.is_digit(10) || *c == '.' || *c == 'e' || *c == 'E' || *c == '+' || *c == '-' {
+        if c.is_ascii_digit() || *c == '.' || *c == 'e' || *c == 'E' || *c == '+' || *c == '-' {
             s.push(chars.next().unwrap());
         } else {
             break;
@@ -367,6 +367,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)]
     fn dumps_float() {
         assert_eq!(dumps(&v_float(0.0), 0), "0");
         assert_eq!(dumps(&v_float(3.14), 0), "3.14");
@@ -527,6 +528,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)]
     fn loads_float() {
         assert_eq!(loads("0.0"), Ok(v_float(0.0)));
         assert_eq!(loads("3.14"), Ok(v_float(3.14)));

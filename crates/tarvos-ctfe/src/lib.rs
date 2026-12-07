@@ -208,22 +208,14 @@ fn evaluate_constant_expr(expr: &Value) -> Option<ConstValue> {
         Value::List { elements, .. } => {
             let mut result = Vec::with_capacity(elements.len());
             for e in elements {
-                if let Some(v) = evaluate_constant_expr(e) {
-                    result.push(v);
-                } else {
-                    return None;
-                }
+                result.push(evaluate_constant_expr(e)?);
             }
             Some(ConstValue::Array(result))
         }
         Value::Tuple { elements, .. } => {
             let mut result = Vec::with_capacity(elements.len());
             for e in elements {
-                if let Some(v) = evaluate_constant_expr(e) {
-                    result.push(v);
-                } else {
-                    return None;
-                }
+                result.push(evaluate_constant_expr(e)?);
             }
             Some(ConstValue::Tuple(result))
         }
@@ -245,11 +237,7 @@ fn evaluate_constant_expr(expr: &Value) -> Option<ConstValue> {
             let mut result = Vec::new();
             for item in &iter_arr {
                 if let ConstValue::Int(i) = item {
-                    if let Some(v) = evaluate_constant_with_var(element.as_ref(), *i) {
-                        result.push(v);
-                    } else {
-                        return None;
-                    }
+                    result.push(evaluate_constant_with_var(element.as_ref(), *i)?);
                 } else {
                     return None;
                 }

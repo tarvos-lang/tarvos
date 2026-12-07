@@ -37,7 +37,7 @@ pub fn random() -> f64 {
             STATE = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
-                .as_secs() as u64;
+                .as_secs();
         }
         let mut rng = Xoshiro256StarStar::new(STATE);
         STATE = rng.next_u64();

@@ -550,7 +550,7 @@ mod tests {
     #[test]
     fn risk_classification_blocking() {
         assert!(RiskClassification::Critical.is_blocking());
-        assert!(RiskClassification::Critical.is_migratable() == false);
+        assert!(!RiskClassification::Critical.is_migratable());
         assert!(!RiskClassification::Low.is_blocking());
         assert!(RiskClassification::Low.is_migratable());
     }

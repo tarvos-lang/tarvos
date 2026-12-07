@@ -3061,11 +3061,7 @@ impl RustCodegen {
                         scan_value(value, names);
                     }
                 }
-                Stmt::Return(value) => {
-                    if let Some(value) = value {
-                        scan_value(value, names);
-                    }
-                }
+                Stmt::Return(Some(value)) => scan_value(value, names),
                 Stmt::If { test, body, orelse } => {
                     scan_value(test, names);
                     scan_stmt_slice(body, names);
@@ -3099,11 +3095,7 @@ impl RustCodegen {
                     scan_value(value, names);
                 }
                 Stmt::Destructure { value, .. } => scan_value(value, names),
-                Stmt::Raise(value) => {
-                    if let Some(value) = value {
-                        scan_value(value, names);
-                    }
-                }
+                Stmt::Raise(Some(value)) => scan_value(value, names),
                 _ => {}
             }
         }
@@ -5992,7 +5984,7 @@ impl RustCodegen {
                     }
                     "join" => {
                         if args_str.is_empty() {
-                            format!("Vec::<String>::new()")
+                            "Vec::<String>::new()".to_string()
                         } else {
                             format!("({args_str}).iter().map(|s| s.as_str()).collect::<Vec<_>>().join(&{boxed})")
                         }

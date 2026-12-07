@@ -48,6 +48,7 @@ pub struct TransformationStep {
 
 impl TransformationStep {
     /// Create a new transformation step.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: String,
         description: String,

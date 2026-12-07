@@ -6,21 +6,20 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
 
+type Task = Box<dyn FnOnce() + Send + 'static>;
+
 /// Send a closure to the worker thread pool.
 /// Thread pool is lazily initialized; for large workloads it dispatches
 /// to N worker threads; for small workloads (< 2M FLOPs) it runs inline.
 pub struct WorkerPool {
     workers: Vec<thread::JoinHandle<()>>,
-    sender: Option<mpsc::Sender<Box<dyn FnOnce() + Send + 'static>>>,
+    sender: Option<mpsc::Sender<Task>>,
 }
 
 impl WorkerPool {
     /// Create a new pool. Lazily initializes the worker threads.
     pub fn new(num_threads: usize) -> Self {
-        let (tx, rx): (
-            mpsc::Sender<Box<dyn FnOnce() + Send + 'static>>,
-            mpsc::Receiver<Box<dyn FnOnce() + Send + 'static>>,
-        ) = mpsc::channel();
+        let (tx, rx) = mpsc::channel::<Task>();
         let rx = Arc::new(Mutex::new(rx));
         let worker_count = num_threads.max(1);
         let mut workers = Vec::with_capacity(worker_count);
@@ -70,7 +69,8 @@ impl Drop for WorkerPool {
 
 // Thread-local scratchpad for loop-invariant allocations
 thread_local! {
-    static SCRATCHPAD: std::cell::RefCell<Vec<f64>> = std::cell::RefCell::new(Vec::new());
+    #[allow(clippy::missing_const_for_thread_local)]
+    static SCRATCHPAD: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub fn scratch_pad() -> Vec<f64> {
