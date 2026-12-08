@@ -122,7 +122,8 @@ existing install, download `install.ps1` and run it with `-Force`.
 ### Linux (x86_64)
 
 ```bash
-curl --fail --location https://github.com/tarvos-lang/tarvos/releases/download/v2.4.0/install.sh | bash
+curl --proto '=https' --tlsv1.2 --fail --location \
+  https://github.com/tarvos-lang/tarvos/releases/download/v2.4.0/install.sh | bash
 exec "$SHELL" -l
 tarvos --version
 ```
