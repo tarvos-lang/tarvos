@@ -479,10 +479,60 @@ jobs:
           fi
           echo "description prepared: $(wc -l < release-body.md) lines"
 
-      # Idempotent by construction: a release that already exists for the tag is
-      # updated, never duplicated, and no assets are re-uploaded here. A leftover
-      # draft is refused rather than silently edited, so a half-finished release
-      # cannot be mistaken for a published one.
+      - name: Check out online installers
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: release-scripts
+
+      - name: Download platform release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tarvos-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download the Windows setup executable
+        uses: actions/download-artifact@v4
+        with:
+          name: Tarvos-Setup-Windows-x86_64
+          path: release-assets
+
+      - name: Stage and verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp release-scripts/install.ps1 release-assets/install.ps1
+          cp release-scripts/install.sh release-assets/install.sh
+          expected=(
+            "tarvos-windows-x86_64.exe"
+            "tarvos-linux-x86_64"
+            "Tarvos-Setup-Windows-x86_64.exe"
+          )
+          for asset in "${expected[@]}"; do
+            if [ ! -s "release-assets/$asset" ] || [ ! -s "release-assets/$asset.sha256" ]; then
+              echo "::error title=Missing release artifact::Expected $asset and its SHA-256 file."
+              exit 1
+            fi
+          done
+          ( cd release-assets && sha256sum --quiet -c ./*.sha256 )
+          for script in install.ps1 install.sh; do
+            if [ ! -s "release-assets/$script" ]; then
+              echo "::error title=Missing installer script::$script was not staged."
+              exit 1
+            fi
+          done
+          count="$(find release-assets -maxdepth 1 -type f | wc -l)"
+          if [ "$count" -ne 8 ]; then
+            echo "::error title=Unexpected release assets::expected 8 files, found $count."
+            find release-assets -maxdepth 1 -type f -printf '%f\n' | sort
+            exit 1
+          fi
+          find release-assets -maxdepth 1 -type f -printf '%f\n' | sort
+
+      # Idempotent by construction: an existing release is updated rather than
+      # duplicated, and the upload step below replaces assets by name. A leftover
+      # draft is refused rather than silently edited.
       - name: Create or update the release for the tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -515,6 +565,61 @@ jobs:
             exit 1
           fi
           gh release view "$RELEASE_TAG" --json tagName,name,isDraft,isPrerelease,url
+
+      - name: Upload Windows and Linux binaries to the compiler release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" release-assets/* --clobber
+
+  publish-python:
+    name: Publish the Python launcher to PyPI
+    needs: [verify, validate, build, publish-source-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+    environment:
+      name: pypi
+      url: https://pypi.org/p/tarvos
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+    steps:
+      - name: Check out the release metadata
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify the package version matches the release
+        run: |
+          set -euo pipefail
+          expected="${RELEASE_TAG#v}"
+          actual="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          echo "release: $expected"
+          echo "package: $actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error title=Package version mismatch::PyPI package version $actual does not match $RELEASE_TAG."
+            exit 1
+          fi
+          python scripts/check_version_consistency.py --require-tag "$RELEASE_TAG"
+
+      - name: Build Python source and wheel distributions
+        run: |
+          python -m pip install --upgrade build
+          python -m build
+
+      - name: Publish distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
 
   publish-distribution:
     name: Publish distribution artifacts

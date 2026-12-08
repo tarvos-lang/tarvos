@@ -1,30 +1,64 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== Tarvos Cross-Platform Installer ==="
+repository="${TARVOS_REPOSITORY:-tarvos-lang/tarvos}"
+version="${TARVOS_VERSION:-v2.4.0}"
+asset="tarvos-linux-x86_64"
+bin_dir="${HOME}/.tarvos/bin"
+destination="${bin_dir}/tarvos"
 
-# Check for Rust toolchain
-if ! command -v cargo &> /dev/null; then
-    echo "[1] Cargo not found. Installing Rust toolchain via rustup..."
-    # `--tl1v1.2` was a typo for `--tlsv1.2` (an `s` written as `1`). curl
-    # rejected the whole command with "option '--ttl1.2' is unknown", so the
-    # toolchain step never ran and the install died with no useful output.
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-    source "$HOME/.cargo/env"
-fi
-
-echo "[+] Building and installing tarvos CLI..."
-# This runs from the user's current directory, which is almost never a Tarvos
-# checkout. Before this, `cargo install --path crates/tarvos-cli` failed with a
-# "path not found" error that told the user nothing about what was wrong.
-if [ ! -d "crates/tarvos-cli" ]; then
-    echo "[!] No Tarvos source tree found in $(pwd)." >&2
-    echo "    Run this script from a Tarvos checkout, or install a release" >&2
-    echo "    build from https://github.com/repo-tech/Tarvos/releases" >&2
+if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
+    echo "Tarvos v2.4.0 installer supports Linux x86_64 only." >&2
     exit 1
 fi
-cargo install --locked --path crates/tarvos-cli --force
 
-echo ""
-echo "[?] Tarvos installed successfully!"
-echo "Run 'tarvos --help' to get started."
+if [[ "$version" == "latest" ]]; then
+    base="https://github.com/${repository}/releases/latest/download"
+else
+    base="https://github.com/${repository}/releases/download/${version}"
+fi
+
+mkdir -p "$bin_dir"
+temporary="$(mktemp "${destination}.XXXXXX")"
+checksum="${temporary}.sha256"
+trap 'rm -f "$temporary" "$checksum"' EXIT
+
+curl --fail --location --silent --show-error --connect-timeout 15 --retry 2 \
+    "${base}/${asset}" --output "$temporary"
+curl --fail --location --silent --show-error --connect-timeout 15 --retry 2 \
+    "${base}/${asset}.sha256" --output "$checksum"
+
+expected="$(awk '{print tolower($1)}' "$checksum")"
+if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$temporary" | awk '{print tolower($1)}')"
+elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$temporary" | awk '{print tolower($1)}')"
+else
+    echo "Tarvos needs sha256sum or shasum to verify the download." >&2
+    exit 1
+fi
+if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+    echo "Tarvos checksum verification failed; refusing to install." >&2
+    exit 1
+fi
+
+install -m 0755 "$temporary" "$destination"
+
+profile="${HOME}/.profile"
+case "${SHELL##*/}" in
+    bash)
+        if [[ -f "${HOME}/.bash_profile" ]]; then
+            profile="${HOME}/.bash_profile"
+        fi
+        ;;
+    zsh)
+        profile="${ZDOTDIR:-${HOME}}/.zshrc"
+        ;;
+esac
+path_line="export PATH=\"${bin_dir}:\$PATH\""
+if ! grep -Fqx "$path_line" "$profile" 2>/dev/null; then
+    printf '\n# Tarvos user-local CLI\n%s\n' "$path_line" >> "$profile"
+fi
+
+echo "Tarvos ${version} installed at ${destination}"
+echo "Open a new terminal or run: export PATH=\"${bin_dir}:\$PATH\""

@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 VERSION = os.environ.get("TARVOS_VERSION", "v2.4.0")
-REPOSITORY = os.environ.get("TARVOS_REPOSITORY", "repo-tech/tarvos-engine")
+REPOSITORY = os.environ.get("TARVOS_REPOSITORY", "tarvos-lang/tarvos")
 TOKEN = os.environ.get("TARVOS_GITHUB_TOKEN")
 
 
@@ -40,8 +40,7 @@ def _download_binary() -> Path:
     binary = directory / asset
     if os.name == "nt":
         binary = binary.with_suffix(".exe")
-    if binary.exists():
-        return binary
+    version_file = binary.with_name(binary.name + ".version")
 
     release_path = "latest" if VERSION == "latest" else f"tags/{VERSION}"
     api_base = f"https://api.github.com/repos/{REPOSITORY}/releases"
@@ -52,9 +51,24 @@ def _download_binary() -> Path:
     }
     if TOKEN:
         headers["Authorization"] = f"Bearer {TOKEN}"
-    request = urllib.request.Request(f"{api_base}/{release_path}", headers=headers)
-    with urllib.request.urlopen(request, timeout=60) as response:
-        release = json.loads(response.read().decode("utf-8"))
+
+    def read_release() -> dict:
+        request = urllib.request.Request(f"{api_base}/{release_path}", headers=headers)
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    release = read_release() if VERSION == "latest" else None
+    resolved_version = VERSION
+    if release is not None:
+        resolved_version = release.get("tag_name", "")
+        if not resolved_version:
+            raise RuntimeError("GitHub release response is missing tag_name")
+    if binary.is_file() and version_file.is_file():
+        if version_file.read_text(encoding="utf-8").strip() == resolved_version:
+            return binary
+
+    if release is None:
+        release = read_release()
     assets = {entry["name"]: entry for entry in release.get("assets", [])}
     if asset not in assets or f"{asset}.sha256" not in assets:
         raise RuntimeError(
@@ -73,6 +87,7 @@ def _download_binary() -> Path:
             return response.read()
 
     temporary = binary.with_suffix(binary.suffix + ".tmp")
+    temporary_version = version_file.with_suffix(version_file.suffix + ".tmp")
     try:
         temporary.write_bytes(read_asset(asset))
         expected = read_asset(f"{asset}.sha256").decode("ascii").split()[0].lower()
@@ -80,8 +95,11 @@ def _download_binary() -> Path:
         if actual != expected:
             raise RuntimeError("Tarvos binary checksum verification failed")
         temporary.replace(binary)
+        temporary_version.write_text(resolved_version + "\n", encoding="utf-8")
+        temporary_version.replace(version_file)
     finally:
         temporary.unlink(missing_ok=True)
+        temporary_version.unlink(missing_ok=True)
     if os.name != "nt":
         binary.chmod(0o755)
     return binary

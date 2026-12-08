@@ -1,6 +1,10 @@
 import importlib.util
 import ast
+import hashlib
+import json
+import os
 import pathlib
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +24,21 @@ matrix_tools = load_module(
 )
 difftest = load_module("tarvos_difftest", ROOT / "benchmarks" / "difftest.py")
 ast_export = load_module("tarvos_ast_export", ROOT / "python" / "ast_export.py")
+launcher = load_module("tarvos_launcher", ROOT / "tarvos" / "launcher.py")
+
+
+class _Response:
+    def __init__(self, content):
+        self.content = content
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def read(self):
+        return self.content
 
 
 class CompatibilityMatrixTests(unittest.TestCase):
@@ -114,6 +133,57 @@ class PythonAstExporterTests(unittest.TestCase):
     def test_unhandled_python_syntax_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unsupported Python syntax"):
             self.export("value = (item for item in range(2))\n")
+
+
+class LauncherCacheTests(unittest.TestCase):
+    def test_outdated_cached_binary_is_replaced_for_pinned_release(self):
+        asset = "tarvos-linux-x86_64"
+        binary_content = b"release binary"
+        checksum = hashlib.sha256(binary_content).hexdigest()
+        checksum_url = "https://assets.example/tarvos-linux-x86_64.sha256"
+        asset_url = "https://assets.example/tarvos-linux-x86_64"
+        release = {
+            "tag_name": "v2.4.0",
+            "assets": [
+                {"name": asset, "url": asset_url},
+                {"name": f"{asset}.sha256", "url": checksum_url},
+            ],
+        }
+
+        def open_url(request, timeout=60):
+            url = request.full_url
+            if url.endswith("/tags/v2.4.0"):
+                return _Response(json.dumps(release).encode("utf-8"))
+            if url == asset_url:
+                return _Response(binary_content)
+            if url == checksum_url:
+                return _Response(f"{checksum}  {asset}\n".encode("ascii"))
+            self.fail(f"unexpected download URL: {url}")
+
+        with tempfile.TemporaryDirectory() as temp:
+            directory = pathlib.Path(temp)
+            binary = directory / asset
+            if os.name == "nt":
+                binary = binary.with_suffix(".exe")
+            binary.write_bytes(b"old binary")
+            binary.with_name(binary.name + ".version").write_text("v1.3.1\n")
+            with patch.object(launcher, "VERSION", "v2.4.0"), patch.object(
+                launcher, "REPOSITORY", "tarvos-lang/tarvos"
+            ), patch.object(
+                launcher, "_asset", return_value=asset
+            ), patch.object(
+                launcher, "_bin_dir", return_value=directory
+            ), patch.object(
+                launcher.urllib.request, "urlopen", side_effect=open_url
+            ):
+                result = launcher._download_binary()
+
+            self.assertEqual(result, binary)
+            self.assertEqual(binary.read_bytes(), binary_content)
+            self.assertEqual(
+                binary.with_name(binary.name + ".version").read_text().strip(),
+                "v2.4.0",
+            )
 
 
 if __name__ == "__main__":

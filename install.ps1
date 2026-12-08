@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Version = "v2.4.0",
-    [string]$Repository = "repo-tech/tarvos",
+    [string]$Repository = "tarvos-lang/tarvos",
     [string]$Token = $env:TARVOS_GITHUB_TOKEN,
     [switch]$Force
 )

@@ -4,9 +4,9 @@
 <div align="center">
 
 [![CI](https://github.com/repo-tech/Tarvos/actions/workflows/ci.yml/badge.svg)](https://github.com/repo-tech/Tarvos/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/version-2.4.0-blue.svg)](https://github.com/repo-tech/Tarvos/releases)
+[![Release](https://img.shields.io/badge/version-2.4.0-blue.svg)](https://github.com/tarvos-lang/tarvos/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL3.0-yellow.svg)](https://opensource.org/licenses/GPL-3.0)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
 
 </div>
 
@@ -101,33 +101,35 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for conditions and limitations.
 
 ## 📦 Installation
 
-### Windows (PowerShell)
-To identify loop-heavy functions that are candidates for the upcoming native
-hot-path bridge:
+### Windows
+
+Download and run
+[`Tarvos-Setup-Windows-x86_64.exe`](https://github.com/tarvos-lang/tarvos/releases/download/v2.4.0/Tarvos-Setup-Windows-x86_64.exe)
+from the [v2.4.0 release](https://github.com/tarvos-lang/tarvos/releases/tag/v2.4.0).
+The installer is user-local and does not require administrator rights.
+The standalone [Windows CLI binary](https://github.com/tarvos-lang/tarvos/releases/download/v2.4.0/tarvos-windows-x86_64.exe)
+is also available if you prefer to set up `PATH` yourself.
+
+For a PowerShell install without the graphical setup:
 
 ```powershell
-tarvos analyze .\app.py --hot-functions
+irm https://github.com/tarvos-lang/tarvos/releases/download/v2.4.0/install.ps1 | iex
 ```
 
-```powershell
-# Install the v2.4.0 release without administrator rights.
-.\install.ps1
-```
+The script downloads and verifies the v2.4.0 Windows binary. To replace an
+existing install, download `install.ps1` and run it with `-Force`.
 
-No token is needed: the repository is public, so the installer downloads the
-release binary directly. The installer stores the executable in
-`%USERPROFILE%\.tarvos\bin` and updates only the current user's `PATH`, so it does
-not require administrator rights. To replace an existing installation, use
-`.\install.ps1 -Force`.
+### Linux (x86_64)
 
-If you rate-limit, or you are installing from a mirror, set
-`TARVOS_GITHUB_TOKEN` to a fine-grained token with repository **Contents: read**
-access first.
-
-### Linux & macOS (Bash)
 ```bash
-curl -sSf https://raw.githubusercontent.com/repo-tech/Tarvos/main/install.sh | bash
+curl --fail --location https://github.com/tarvos-lang/tarvos/releases/download/v2.4.0/install.sh | bash
+exec "$SHELL" -l
+tarvos --version
 ```
+
+The installer downloads and SHA-256 verifies the Linux binary into
+`~/.tarvos/bin`; it does not need `git`, Rust, `sudo`, or a source checkout.
+You can also [download the Linux binary directly](https://github.com/tarvos-lang/tarvos/releases/download/v2.4.0/tarvos-linux-x86_64).
 
 ### Via Cargo
 
@@ -139,14 +141,17 @@ cargo install --locked --path crates/tarvos-cli --force
 ```
 
 ### Via the Python wrapper
+
 ```bash
-python -m pip install .
+python -m pip install --upgrade tarvos==2.4.0
 tarvos --version
 ```
 
-The Python wrapper downloads the matching release binary on first invocation and
-verifies its SHA-256 checksum. Set `TARVOS_VERSION` to pin a specific release
-tag, or `TARVOS_GITHUB_TOKEN` when downloading from a private mirror.
+The PyPI package installs a small launcher; its first invocation downloads the
+matching v2.4.0 Windows or Linux binary and verifies its SHA-256 checksum. This
+does not clone the repository or require Rust. Set `TARVOS_VERSION` to pin
+another published release, or `TARVOS_GITHUB_TOKEN` when downloading from a
+private mirror.
 
 ---
 
