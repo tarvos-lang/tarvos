@@ -23,9 +23,9 @@ temporary="$(mktemp "${destination}.XXXXXX")"
 checksum="${temporary}.sha256"
 trap 'rm -f "$temporary" "$checksum"' EXIT
 
-curl --fail --location --silent --show-error --connect-timeout 15 --retry 2 \
+curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --retry 2 \
     "${base}/${asset}" --output "$temporary"
-curl --fail --location --silent --show-error --connect-timeout 15 --retry 2 \
+curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --retry 2 \
     "${base}/${asset}.sha256" --output "$checksum"
 
 expected="$(awk '{print tolower($1)}' "$checksum")"
